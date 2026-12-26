@@ -2,6 +2,9 @@
 
 Hackathon MVP. `docs/SPEC.md` is the frozen source of truth for scope: read it before designing or building a feature, and raise conflicts with it instead of silently diverging.
 
+- `docs/ARCHITECTURE.md`: components, contracts, agent APIs and the decisions behind them (proposed)
+- `docs/BACKEND_SPLIT.md`: folder ownership and checkpoints. Stay inside your owner's folders.
+
 ## The one journey we are building
 
 Synthetic lab data → private plan → treasury commitment → group price activates → signed agreement and escrow → lab result and evidence → settlement → timeline update. Plus one separate disputed transaction. (SPEC section 11)

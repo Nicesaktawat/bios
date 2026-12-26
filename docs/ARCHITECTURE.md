@@ -1,0 +1,219 @@
+# Backend architecture
+
+Implements the Lab journey in [SPEC.md](SPEC.md) section 11. Who builds what: [BACKEND_SPLIT.md](BACKEND_SPLIT.md).
+
+**Status:** proposed. Nothing here is built yet.
+
+## 1. Components
+
+```mermaid
+flowchart LR
+    subgraph device["Member's own machine"]
+        W["Browser wallet"]
+        UI["Member UI"]
+        PA["personal-agent<br/>+ local SQLite"]
+        UI --> PA
+        UI --> W
+    end
+    subgraph lab["Lab's machine"]
+        LA["lab-agent<br/>+ lab SQLite"]
+    end
+    subgraph chain["Arbitrum Sepolia"]
+        T["LongevityTreasury"]
+        E["ServiceEscrow"]
+        K["Kleros V2 court"]
+        T <--> E
+        E <--> K
+    end
+    F["chain-feed<br/>public events only"]
+    PA <-->|"quote, booking, signed report"| LA
+    W -->|"member-signed transactions"| T
+    W -->|"member-signed transactions"| E
+    LA -->|"offers, start, evidence"| chain
+    chain --> F
+```
+
+| Component | Job | Stores |
+|---|---|---|
+| `contracts/` | Balances, offers, group pricing, escrow, disputes | Money and state only |
+| `packages/protocol` | Shared types, EIP-712 signing, ABIs, chain client | Nothing |
+| `apps/personal-agent` | Passport, plan, negotiation, timeline. One process per member | Health data, on that member's machine |
+| `apps/lab-agent` | Catalog, quotes, bookings, signed reports, evidence | Bookings and reports the lab itself produced |
+| `apps/chain-feed` | Turns contract logs into a live event stream for the dashboard | Nothing private |
+
+There is no central backend. `chain-feed` can be switched off and the journey still works.
+
+**Stack:** bun workspaces, TypeScript, Hono, viem, zod, SQLite, Foundry.
+
+## 2. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | The agent never holds the member's wallet key. It returns an unsigned `TxIntent`, and the member signs in their wallet. | "No spending without authorization" is then enforced by design, not by a prompt. |
+| 2 | Biomarker values never go into an LLM prompt. Fixed code flags out-of-range values locally. Claude sees only an allow-listed set of fields: goal label, offers, prices, slots. | The Claude API is off-device. Sending lab values to it would break the local-first claim. |
+| 3 | `Proposed` and `Cancelled` stay off-chain, as a quote signed by the lab. The first on-chain state is `Funded`. | Saves transactions and exposes less metadata. |
+| 4 | A commitment reserves the highest tier price. The difference returns to the member's balance when the agreement opens. | The final group price is unknown at commit time. |
+| 5 | One payment per lab test, after the report is delivered. No 70/30 split in the MVP. | SPEC section 7 allows this for simple tests, and it halves the escrow states. |
+| 6 | The chain gets salted commitments, `keccak256(salt, digest)` with a random 32-byte salt, never a plain hash of a report. | Lab values are guessable, so plain hashes leak. |
+| 7 | Real Kleros V2 on Arbitrum Sepolia, with a mock arbitrator for local tests. | It is the only V2 testnet with a full deployment, so the dispute can be real. |
+| 9 | Agent reasoning stays on the member's machine and never enters `chain-feed`. | It can reveal health information. |
+| 8 | Test USDC at a demo scale of 1 USDC = THB 1,000. Tiers are 1.50, 1.30 and 1.10 USDC. | Testnet USDC is limited. Label the scale in the UI. |
+
+## 3. Contracts
+
+### LongevityTreasury
+
+```solidity
+struct OfferInput {
+    uint32[] tierMinCounts;   // [1, 5, 10], first is always 1
+    uint256[] tierPrices;     // [1_500000, 1_300000, 1_100000], never increasing
+    uint32 minCommitments;    // offer fails below this
+    uint32 capacity;
+    uint64 closesAt;
+    uint64 bookBy;            // unused commitments can be released after this
+    bytes32 serviceRef;       // opaque random id, not a readable test name
+}
+
+function deposit(uint256 amount) external;
+function withdraw(uint256 amount) external;                 // available balance only
+function createOffer(OfferInput calldata) external returns (uint256 offerId);
+function commit(uint256 offerId) external returns (uint256 commitmentId);
+function uncommit(uint256 commitmentId) external;           // only while the offer is open
+function closeOffer(uint256 offerId) external;              // see rules
+function releaseCommitment(uint256 commitmentId) external;  // offer failed, or bookBy passed
+
+function consume(uint256 commitmentId, address member, address provider, uint256 price) external; // escrow only
+function credit(address member, uint256 amount) external;   // escrow only, refunds
+```
+
+- One active commitment per wallet per offer. A commitment needs reserved funds, not just an account.
+- The provider may close once `minCommitments` is reached. After `closesAt`, anyone may close.
+- Closing fixes the price from the count at that moment, or marks the offer failed.
+- `consume` moves the agreed price to the escrow and returns the rest of the reservation to the member. The price may be below the tier price, never above it.
+- Invariant to fuzz: `sum(available) + sum(reserved) == USDC held by the treasury`. Send all USDC in through `deposit`; direct transfers are not credited.
+
+### ServiceEscrow
+
+```solidity
+struct Terms {
+    bytes32 agreementId;      // random
+    address member;
+    address provider;
+    uint256 commitmentId;
+    uint256 price;
+    uint16 feeBps;            // 500 = 5%, paid from the provider's side
+    uint64 quoteExpiry;
+    uint64 cancelBy;
+    uint64 deliverBy;
+    uint32 reviewWindow;      // seconds
+    bytes32 termsCommitment;  // salted commitment to the readable terms
+}
+
+function open(Terms calldata, bytes calldata providerSig) external;          // member
+function cancel(bytes32 id) external;                                        // see table
+function start(bytes32 id) external;                                         // provider
+function submitEvidence(bytes32 id, bytes32 evidenceCommitment) external;    // provider
+function accept(bytes32 id) external;                                        // member
+function finalize(bytes32 id) external;                                      // anyone, after the window
+function refundExpired(bytes32 id) external;                                 // anyone, after deliverBy
+function dispute(bytes32 id, string calldata evidenceURI) external payable;  // member, inside the window
+function rule(uint256 disputeId, uint256 ruling) external;                   // arbitrator only
+```
+
+| From | To | Trigger |
+|---|---|---|
+| – | Funded | `open`: member sends the lab-signed terms |
+| Funded | Refunded | `cancel` by the member before `cancelBy`, or by the lab |
+| Funded | InProgress | `start` |
+| InProgress | EvidenceSubmitted | `submitEvidence` before `deliverBy` |
+| Funded, InProgress | Refunded | `refundExpired` after `deliverBy` |
+| InProgress, EvidenceSubmitted | Refunded | `cancel` by the lab, as a voluntary refund |
+| EvidenceSubmitted | Settled | `accept`, or `finalize` after the review window |
+| EvidenceSubmitted | Disputed | `dispute` inside the review window |
+| Disputed | Refunded, Settled or SplitSettlement | `rule`: 1 refund, 2 pay the lab, 3 split 50/50. Ruling 0 (jurors refused) also splits |
+
+The spec's diagram has no exit when a lab starts work and then disappears. `refundExpired` adds one, so funds cannot get stuck.
+
+Refunds go to the member's treasury balance, where they can be withdrawn. The platform fee applies only to the part paid to the lab.
+
+## 4. Agent APIs
+
+Requests between agents are signed by the agent's own key. The member authorizes that key once with an EIP-712 `AgentDelegation { member, agent, expiresAt }`. It allows quoting, booking and fetching reports. It grants no on-chain rights.
+
+### personal-agent (binds to 127.0.0.1)
+
+| Route | Purpose |
+|---|---|
+| `POST /passport` | Create the profile and goals, store the delegation |
+| `POST /records/csv` | Import synthetic lab values |
+| `GET /timeline`, `GET /plan` | History, and suggested next actions with a professional follow-up note |
+| `GET /offers` | Offers from known labs, matched to the plan locally |
+| `POST /commitments` | Returns a `TxIntent` |
+| `POST /agreements` | Negotiates with the lab. Returns signed terms and a `TxIntent` |
+| `POST /agreements/:id/accept`, `POST /agreements/:id/dispute` | Returns a `TxIntent` |
+| `GET /disclosures` | Log of everything that left this device, and to whom |
+
+`TxIntent = { chainId, to, data, value, summary }`. The UI shows the summary before the wallet opens.
+
+### lab-agent
+
+| Route | Purpose |
+|---|---|
+| `GET /catalog` | Services, on-chain offer ids, slots, evidence and cancellation terms |
+| `POST /quotes` | `{ commitmentId, slot, targetPrice? }` returns signed `Terms` or a counter-offer |
+| `POST /bookings` | `{ agreementId }`. Checks on-chain that it is funded, then issues the ticket |
+| `GET /bookings/:id/report` | Signed report, only to the delegated agent for that booking |
+| `POST /demo/bookings/:id/:action` | `start`, `complete` or `fail`. Demo control, loopback only |
+
+Negotiation: the lab's price floor and capacity are checked in code. Claude may choose among allowed options and explain the choice, but cannot go below the floor or above the member's ceiling.
+
+## 5. The journey
+
+```mermaid
+sequenceDiagram
+    actor M as Member and wallet
+    participant PA as personal-agent
+    participant LA as lab-agent
+    participant T as Treasury
+    participant E as Escrow
+    M->>PA: passport and CSV
+    PA->>PA: flag values, build plan (local)
+    LA->>T: createOffer
+    PA->>LA: GET /catalog
+    PA-->>M: suggested offer, TxIntent
+    M->>T: deposit, commit (reserves 1.50)
+    Note over T: four scripted members also commit
+    LA->>T: closeOffer, 5 commitments, price 1.30
+    PA->>LA: POST /quotes
+    LA-->>PA: signed Terms
+    M->>E: open(terms, signature)
+    E->>T: consume: 1.30 to escrow, 0.20 back
+    PA->>LA: POST /bookings
+    LA-->>PA: ticket
+    LA->>E: start
+    LA->>LA: make synthetic signed report
+    LA->>E: submitEvidence (salted commitment)
+    PA->>LA: GET report
+    PA->>PA: verify signature and commitment, update timeline
+    M->>E: accept
+    E->>LA: 1.235 to lab, 0.065 platform fee
+```
+
+The four scripted members use real testnet wallets and transactions. The demo must say they are scripted, not real users.
+
+## 6. Kleros
+
+- Arbitrum Sepolia, KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`, court 8, 3 jurors.
+- Register our own dispute template, so jurors see our question and choices.
+- `evidenceURI` is public forever. Build it from fixed fields only: agreement id, reason code, deadlines and the evidence commitment. No free text, test names or results.
+- Fee: 0.00081 test ETH. Periods: evidence 15 min, commit 45, vote 30, appeal 45, so up to 2h15m plus the time to move between periods (read from the contract on 26 Dec 2026).
+- That is too long for the stage. Open the dispute beforehand and show its real state. Whether testnet jurors vote is not confirmed.
+- If no ruling arrives in time, show the live dispute as open and run the ruling on the mock, labelled **simulated**.
+
+## 7. Known limits
+
+- Wallet, provider address, amounts and timing are public. We hide the test name and results, not the fact that a wallet paid a lab.
+- One person with several wallets can inflate a group count. Reserved funds make this costly, not impossible.
+- Members can commit and then not book. The lab still honors the closed price for the others.
+- The member pays the arbitration fee upfront and does not get it back in the MVP, even after winning.
+- A salted commitment proves which report was delivered. It does not prove that the lab work was done well.

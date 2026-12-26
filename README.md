@@ -9,4 +9,6 @@ Each member has a private personal agent. Members combine purchasing power witho
 **Status:** hackathon prototype, in design. Testnet and synthetic data only. Not a medical device, insurer or investment product.
 
 - [docs/SPEC.md](docs/SPEC.md): frozen product spec and MVP scope (v1.0)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): backend design
+- [docs/BACKEND_SPLIT.md](docs/BACKEND_SPLIT.md): who builds what, for 2 or 3 devs
 - [CLAUDE.md](CLAUDE.md): working context for contributors and coding agents
