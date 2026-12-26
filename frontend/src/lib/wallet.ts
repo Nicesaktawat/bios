@@ -5,7 +5,9 @@ import { chains, createChainClient, waitForSuccess, type Signer, type SupportedC
 const configured = Number(process.env.NEXT_PUBLIC_BIOS_CHAIN_ID || 421614);
 if (!(configured in chains)) throw new Error(`Unsupported NEXT_PUBLIC_BIOS_CHAIN_ID: ${configured}`);
 export const chainId = configured as SupportedChainId;
-export const rpcUrl = process.env.NEXT_PUBLIC_BIOS_RPC_URL || undefined;
+/** Arbitrum's own public endpoint sometimes answers 429 (too many requests), so testnet uses another public one by default. */
+const defaultRpc: Partial<Record<number, string>> = { 421614: 'https://arbitrum-sepolia-rpc.publicnode.com' };
+export const rpcUrl = process.env.NEXT_PUBLIC_BIOS_RPC_URL || defaultRpc[chainId];
 export const chain = chains[chainId];
 export const client = createChainClient(chainId, rpcUrl);
 

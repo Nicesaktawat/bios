@@ -171,21 +171,9 @@ function RoutineBalance({ logs, date, demo }: { logs: Log[]; date: string; demo:
   </div>;
 }
 
-const fallbackClinics: ClinicListing[] = [
-  { id: 'demo-provider', name: 'Bios demo clinic', standard: defaultPolicy.standard, threshold: 5, region: defaultPolicy.region, windows: [...defaultPolicy.windows], interested: 0 },
-  { id: 'demo-provider-b', name: 'Northline Lab', standard: defaultPolicy.standard, threshold: 5, region: defaultPolicy.region, windows: [...defaultPolicy.windows], interested: 0 },
-];
-
 function clinicTitle(clinic: ClinicListing, index: number) {
   if (clinic.id === 'demo-provider' || clinic.name === 'Mitra Diagnostics' || /^bios demo clinic$/i.test(clinic.name) || (!clinic.name && index === 0)) return 'Bios demo clinic';
   return clinic.name;
-}
-
-function clinicCards(clinics: ClinicListing[] | undefined) {
-  const listed = clinics?.length ? clinics : fallbackClinics;
-  const titles = new Set(listed.map((clinic, index) => clinicTitle(clinic, index)));
-  if (listed.length >= 2) return listed;
-  return [...listed, ...fallbackClinics.filter(item => !listed.some(clinic => clinic.id === item.id) && !titles.has(clinicTitle(item, 1)))].slice(0, 2);
 }
 
 function ClinicDealCard({ clinic, index, campaign, busy, dealing, onDeal }: {
@@ -234,7 +222,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
   const router = useRouter();
   const [dealing, setDealing] = useState<string>();
   const campaign = data.network.campaigns.find(item => item.closesAt > Date.now() && item.mine) ?? activeMemberCampaign(data.network.campaigns);
-  const clinics = clinicCards(data.network.clinics);
+  const { clinics } = data.network;
   const profile = useLiveQuery(() => vault(data.account.id).questionnaires.get('profile'), [data.account.id]);
   const savedBudget = Number(profile?.budget);
   const budget = Math.round((savedBudget > 0 && savedBudget <= 10000 ? savedBudget : 1500) * 100);
@@ -246,7 +234,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
       if (!data.network.agent?.active && !await run({ type: 'connect' }, 'Agent connected.')) return;
       const joined = await run({
         type: 'join', region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0],
-        budget, consent: true, ...(data.network.clinics?.some(item => item.id === clinic.id) ? { clinic: clinic.id } : {}),
+        budget, consent: true, clinic: clinic.id,
       }, 'Your agent is negotiating a group price.');
       if (joined) router.push('/campaigns');
     } finally { setDealing(undefined); }
@@ -257,6 +245,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
     <div className="clinic-stack">
       {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} busy={busy}
         dealing={dealing === clinic.id} onDeal={() => void deal(clinic)} />)}
+      {!clinics.length && <p className="muted">No clinic has joined yet.</p>}
     </div>
   </section>;
 }
