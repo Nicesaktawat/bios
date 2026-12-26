@@ -106,7 +106,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
     </div>}
     {dialog && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
       {dialog === 'approve' && <ul className="terms">
-        <li>{amount} is reserved in your own balance. This is a testnet demo price, not real money.</li>
+        <li>{amount} moves from your wallet into a smart contract and is held for your booking. This is a testnet demo price, not real money.</li>
         <li>You can withdraw until {dateTime(times.uncommitBy)}. The group closes by {dateTime(times.closesAt)}.</li>
         <li>If the group fails, or you do not pay by {dateTime(times.bookBy)}, you can take the money back.</li>
         <li>The lab sends your report encrypted, so only you can open it. Your wallet address, the lab, the amount and the time are public. Test names and results are not.</li>
@@ -153,7 +153,7 @@ export function Campaigns(props: Props) {
       {!props.provider && <button className="button primary" disabled={!props.data.agent?.active} onClick={() => setJoin(true)}><Users size={16} /> Join campaign</button>}
     </SectionTitle>
     <AgentStatus {...props} />
-    {!props.provider && <BalancePanel />}
+    {!props.provider && <BalancePanel refresh={campaigns.map(item => `${item.id}:${item.mine?.status}`).join()} />}
     {props.provider && !props.data.policy && <Link className="button secondary" href="/provider/services">Set catalog rules <ChevronRight size={15} /></Link>}
     {campaigns.length > 1 && <div className="campaign-picker" role="group" aria-label="Choose a campaign">{campaigns.map(item =>
       <button key={item.id} type="button" className="button secondary" aria-pressed={campaign.id === item.id} onClick={() => setSelected(item.id)}>

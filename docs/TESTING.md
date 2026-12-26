@@ -160,7 +160,7 @@ Always do this after restarting the local chain, because old bookings point to c
 | Wallet nonce or pending error, local chain | Clear activity tab data in MetaMask |
 | You rejected a popup | Click the same button again. It continues and does not pay twice |
 
-Money reserved for a group that failed, or never paid into escrow in time, comes back with Campaigns → Show balance → **Reclaim unused**.
+Money held for a group that failed, or never paid into escrow in time, comes back with Campaigns → Show balance → **Reclaim unused**.
 
 ## Automated tests
 
