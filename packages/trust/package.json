@@ -1,0 +1,18 @@
+{
+  "name": "@plc/trust",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@plc/protocol": "workspace:*",
+    "qrcode": "^1.5.4",
+    "viem": "^2.58.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5"
+  }
+}

@@ -17,6 +17,7 @@
     "chain:local": "bun packages/protocol/src/chain/scripts/local-chain.ts",
     "chain:journey": "bun packages/protocol/src/chain/scripts/journey.ts",
     "chain:testnet": "bun packages/protocol/src/chain/scripts/testnet.ts",
+    "pass:preview": "bun packages/trust/preview.ts",
     "chain:feed": "bun run --cwd apps/chain-feed start"
   },
   "devDependencies": {
