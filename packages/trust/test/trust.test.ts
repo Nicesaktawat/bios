@@ -1,72 +1,68 @@
-import { expect, test } from "bun:test";
-import { zeroAddress, type LocalAccount } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { agreementTypedData, checkPass, fakeRegistry, newAgreement, passQr, passUrl, readPass, type SignedAgreement } from "../src/index.ts";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { checkPass, checkReport, passQr, passUrl, readPass, sealReport, ticketProblems, type Ticket } from "../src/index.ts";
+import { localWorld } from "./world.ts";
 
-const domain = { chainId: 31337, registry: "0x00000000000000000000000000000000000B1057" } as const;
-const now = 1_800_000_000;
-const key = () => privateKeyToAccount(generatePrivateKey());
-const [member, lab] = [key(), key()];
+let w: Awaited<ReturnType<typeof localWorld>>;
+let paid: Ticket;
+const now = () => Math.floor(Date.now() / 1000);
+const check = (t: Ticket, o = {}) => checkPass(passUrl("https://bios.test/pass", t), { domain: w.domain, reads: w.reads, lab: w.lab.address, now: now(), ...o });
 
-async function signed(memberSigner: LocalAccount = member, labSigner: LocalAccount = lab): Promise<SignedAgreement> {
-  const draft = newAgreement(
-    { member: member.address, lab: lab.address, price: 1_100_000n, compensation: 400_000n, serviceBy: BigInt(now + 86_400) },
-    { labName: "Lab B (synthetic)", service: "ตรวจน้ำตาลและ HbA1c", items: ["glucose_fasting", "hba1c"] });
-  const data = agreementTypedData(domain, draft.agreement);
-  return { ...draft, memberSig: await memberSigner.signTypedData(data), labSig: await labSigner.signTypedData(data) };
-}
-async function world() {
-  const registry = fakeRegistry(domain);
-  const s = await signed();
-  await registry.record(s);
-  const check = (pass: SignedAgreement, o = {}) => checkPass(passUrl("https://bios.test/pass", pass), { domain, registry, lab: lab.address, now, ...o });
-  return { registry, s, check };
-}
+beforeAll(async () => {
+  w = await localWorld(23000 + Math.floor(Math.random() * 1000));
+  paid = await w.ticket();
+  await w.send(w.member, w.intents.open(paid.terms, paid.labSignature));
+}, 60_000);
+afterAll(() => w?.chain.stop());
 
-test("a real pass survives the QR link and is valid", async () => {
-  const { s, check } = await world();
-  const url = passUrl("https://bios.test/pass", s);
-  expect(readPass(url)).toEqual(s);
-  expect(await check(s)).toMatchObject({ valid: true, problems: [], status: "Active" });
+test("a paid ticket survives the QR link and is valid", async () => {
+  const url = passUrl("https://bios.test/pass", paid);
+  expect(readPass(url)).toEqual(paid);
+  expect(await check(paid)).toMatchObject({ valid: true, problems: [], status: "Funded" });
   expect(await passQr(url)).toStartWith("data:image/png;base64,");
   expect(url.length).toBeLessThan(1200); // still easy to scan
 });
 
-test("changing any field after signing is caught", async () => {
-  const { s, check } = await world();
-  const a = s.agreement;
-  const other = key().address;
-  const changes: SignedAgreement[] = [
-    { ...s, agreement: { ...a, price: 900_000n } }, { ...s, agreement: { ...a, compensation: 9_000_000n } },
-    { ...s, agreement: { ...a, serviceBy: a.serviceBy + 1n } }, { ...s, agreement: { ...a, member: other } },
-    { ...s, agreement: { ...a, lab: other } }, { ...s, agreement: { ...a, id: s.salt } }, { ...s, agreement: { ...a, detailsCommitment: s.salt } },
-    { ...s, salt: a.id }, { ...s, details: { ...s.details, items: ["glucose_fasting"] } }, { ...s, details: { ...s.details, service: "x" } },
-    { ...s, details: { ...s.details, labName: "x" } }, { ...s, memberSig: s.labSig }, { ...s, labSig: s.memberSig },
+test("changing any field is caught without a network", async () => {
+  const { terms, details, salt } = paid;
+  const other = w.members[1]!.address;
+  const changed: Ticket[] = [
+    ...Object.entries({
+      agreementId: salt, member: other, provider: other, commitmentId: 99n, price: 900_000n, feeBps: 1, quoteExpiry: 1n, cancelBy: 1n, deliverBy: terms.deliverBy + 1n, reviewWindow: 7200, termsCommitment: salt,
+    }).map(([field, value]) => ({ ...paid, terms: { ...terms, [field]: value } })),
+    { ...paid, salt: terms.agreementId }, { ...paid, details: { ...details, items: ["hba1c"] } }, { ...paid, details: { ...details, service: "x" } }, { ...paid, details: { ...details, labName: "x" } },
   ];
-  for (const changed of changes) expect((await check(changed)).valid).toBe(false);
-  expect((await check(changes[0]!)).problems).toEqual(["The member's signature does not match", "The lab's signature does not match"]);
+  expect(changed).toHaveLength(15);
+  for (const t of changed) expect(await ticketProblems(w.domain, t)).not.toEqual([]);
+  expect(await ticketProblems({ ...w.domain, chainId: 1 }, paid)).toEqual(["The lab's signature does not match"]);
 });
 
-test("both sides must sign, on this chain and contract", async () => {
-  const { registry, s } = await world();
-  await expect(registry.record(await signed(lab, lab))).rejects.toThrow("member's signature");
-  await expect(registry.record(await signed(member, member))).rejects.toThrow("lab's signature");
-  for (const wrong of [{ ...domain, chainId: 1 }, { ...domain, registry: zeroAddress }]) await expect(fakeRegistry(wrong).record(s)).rejects.toThrow("signature");
+test("a genuine ticket is refused when unpaid, late, for another lab or already used", async () => {
+  expect((await check(await w.ticket())).problems).toEqual(["Not paid into escrow yet"]);
+  expect((await check(paid, { now: Number(paid.terms.deliverBy) + 1 })).problems).toEqual(["The delivery deadline has passed"]);
+  expect((await check(paid, { lab: w.members[1]!.address })).problems).toEqual(["This pass is for another lab"]);
+  const used = await w.ticket();
+  await w.send(w.member, w.intents.open(used.terms, used.labSignature));
+  await w.labDo.start(used.terms.agreementId);
+  expect((await check(used)).problems).toEqual(["This pass was already used"]);
+}, 30_000);
+
+test("the lab cannot sign one ticket and hold money for another", async () => {
+  const cheaper = { ...paid, terms: { ...paid.terms, price: 1_000_000n } };
+  const signed = { ...cheaper, labSignature: await w.labDo.signTerms(cheaper.terms) };
+  expect((await check(signed)).problems).toEqual(["The escrow holds different terms"]);
 });
 
-test("a signed pass is refused when it is not on chain, used, expired or for another lab", async () => {
-  const { registry, s, check } = await world();
-  expect((await check(await signed())).problems).toEqual(["This agreement is not on chain"]);
-  expect((await check(s, { now: now + 86_401 })).problems).toEqual(["The agreement has expired"]);
-  expect((await check(s, { lab: key().address })).problems).toEqual(["This pass is for another lab"]);
-  registry.set(s.agreement.id, "Completed");
-  expect((await check(s)).problems).toEqual(["This pass was already used"]);
-});
-
-test("the public part does not name the service", async () => {
-  const { registry } = await world();
-  const publicText = JSON.stringify(registry.seen, (_, v) => (typeof v === "bigint" ? `${v}` : v));
-  for (const secret of ["hba1c", "glucose", "ตรวจ", "Lab B"]) expect(publicText).not.toContain(secret);
+test("the member can prove which report belongs to the booking, and what is missing", async () => {
+  const { agreementId } = paid.terms;
+  const report = { agreementId, collectedAt: "2026-12-26", synthetic: true as const, results: [{ item: "glucose_fasting", value: 91.3377, unit: "mg/dL" }] };
+  const { sealed, evidenceCommitment } = sealReport(report);
+  await w.labDo.start(agreementId);
+  await w.labDo.submitEvidence(agreementId, evidenceCommitment);
+  const onChain = { agreementId, evidenceCommitment: (await w.reads.agreement(agreementId)).evidenceCommitment, ordered: paid.details.items };
+  expect(checkReport(sealed, onChain)).toMatchObject({ missing: ["hba1c"], complete: false });
+  expect(() => checkReport({ ...sealed, text: sealed.text.replace("91.3377", "80") }, onChain)).toThrow("not the report");
+  const foreign = sealReport({ ...report, agreementId: paid.salt });
+  expect(() => checkReport(foreign.sealed, { ...onChain, evidenceCommitment: foreign.evidenceCommitment })).toThrow("another booking");
 });
 
 test("rubbish is not a pass", () => {

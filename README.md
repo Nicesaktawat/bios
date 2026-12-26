@@ -28,6 +28,25 @@ bun run contracts:test:fork   # our escrow against the real Kleros testnet court
 
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.
 
+## Booking Pass and trust API
+
+`packages/trust` runs in the browser and in agents. `apps/trust-api` is a REST API for the web app. It holds no keys: it reads the escrow and prepares transactions that the member signs.
+
+```bash
+bun run trust:api                    # Arbitrum Sepolia, on http://127.0.0.1:4300
+CHAIN_ID=31337 bun run trust:api     # local chain, after `bun run chain:local`
+bun run pass:preview                 # writes booking-pass.html, an example pass
+```
+
+| Endpoint | What it does |
+|---|---|
+| `POST /agreements` | `{ terms, labSignature }` in, the unsigned transaction that pays into escrow out |
+| `GET /agreements/:id` | Status, deadlines, what the member can do now, and the Kleros case link |
+| `POST /agreements/:id/actions` | `{ "action": "accept" \| "cancel" \| "refund" }` or `{ "action": "dispute", "reason": "incomplete" }`. Returns an unsigned transaction |
+| `GET /labs/:address/record` | Bookings, payments and dispute results of a lab, counted from the chain |
+
+Do these in the browser with `@plc/trust`, not through the API, because they contain test names or results: `ticketProblems` before paying, `passUrl` and `passQr` to show the pass, `checkPass` when the lab scans it, `checkReport` when the report arrives. A pass names the ordered tests, so the member should show it only to the lab.
+
 ## Deploy to testnet
 
 Already deployed on Arbitrum Sepolia, with disputes in the real Kleros V2 testnet court. Addresses are in [deployments.json](packages/protocol/src/chain/deployments.json) under `421614`. You only need these steps for a fresh deployment. Use a new wallet that never holds real money.
