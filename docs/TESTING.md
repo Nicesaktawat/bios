@@ -95,7 +95,7 @@ Remove `frontend/.env.local`, or set `NEXT_PUBLIC_BIOS_CHAIN_ID=421614`, then re
 - **Test ETH:** search for an "Arbitrum Sepolia faucet". If it asks for a mainnet balance, use the bridge steps in the [README](../README.md#deploy-to-testnet).
 - To see USDC in MetaMask, import the token `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`.
 
-1 test USDC stands for THB 1,000 in this demo.
+All prices are in USDC. They are small demo prices, because faucets give little test USDC.
 
 ## 4. The normal journey
 
@@ -103,7 +103,7 @@ Open <http://127.0.0.1:3000> in each profile. Click the name at the bottom left 
 
 | # | Who | Do this | Wallet asks for |
 |---|---|---|---|
-| 1 | Alex, then Jamie | Campaigns → **Join campaign**. Same location, availability and a budget of 1,500 | – |
+| 1 | Alex, then Jamie | Campaigns → **Join campaign**. Same location, availability and a budget of 1.50 USDC | – |
 | 2 | Lab | Quote requests. Wait for "Group price ready", then **Publish offer** | 1 transaction |
 | 3 | Alex, then Jamie | Campaigns → **Review** → **Reserve and approve** | Up to 3: allow, deposit, reserve |
 | 4 | Lab | **Review bookings** → **Close group and sign tickets** | 1 transaction, then 1 signature per member |

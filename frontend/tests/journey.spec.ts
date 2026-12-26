@@ -106,10 +106,18 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await go(partner, '/campaigns');
   await go(provider, '/provider/negotiations');
   await click(provider, 'Connect to network');
+  // Prices are typed in USDC and stored as whole numbers.
+  await go(provider, '/provider/services');
+  await expect(provider.getByLabel('List price (USDC)')).toHaveValue('1.5');
+  await provider.getByLabel('Minimum (USDC)').fill('0.95');
+  await click(provider, 'Save rules');
+  await expect(provider.getByText('Catalog updated.')).toBeVisible();
+  expect((await (await provider.request.get('/api/bios/state')).json()).network.policy).toMatchObject({ standard: 150000, minimum: 95000 });
+  await go(provider, '/provider/negotiations');
   await go(member, '/overview');
   const suggestion = member.getByRole('article', { name: 'Bios demo clinic' });
   await expect(suggestion.getByText('Metabolic baseline panel')).toBeVisible();
-  await expect(suggestion.getByText('฿1,500')).toBeVisible();
+  await expect(suggestion.getByText('1.50 USDC')).toBeVisible();
   await expect(member.getByRole('article', { name: 'Northline Lab' })).toBeVisible();
   await suggestion.getByRole('button', { name: 'Deal with Bios demo clinic' }).click();
   await expect(member).toHaveURL(/\/campaigns$/);
@@ -122,12 +130,14 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await expect(campaign(provider).getByText('Waiting for the group')).toBeVisible();
   await go(member, '/campaigns');
   await join(partner);
+  await expect.poll(async () => (await (await partner.request.get('/api/bios/state')).json()).network.campaigns.find((item: { mine?: object }) => item.mine)?.mine.budget).toBe(150000);
   await expect(campaign(member).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(partner).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(member).getByText('Waiting for the lab to publish')).toBeVisible();
+  for (const page of [member, provider]) await expect(page.locator('body')).not.toContainText(/฿|THB/);
   const nextStep = (page: typeof member) => page.getByRole('region', { name: 'Your next step' });
   await expect(nextStep(member)).toContainText('to publish the price. Nothing to do yet.');
-  await expect(campaign(member).getByText(/List price ฿1,500 · \d+% less/)).toBeVisible();
+  await expect(campaign(member).getByText(/List price 1\.50 USDC · \d+% less/)).toBeVisible();
   await click(provider, 'Publish offer');
   await dialog(provider).getByRole('button', { name: 'Publish offer' }).click();
   await expect(campaign(provider).getByText('0 of 2 reserved')).toBeVisible();

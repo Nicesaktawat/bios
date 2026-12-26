@@ -32,8 +32,9 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false }
     <div className={`deal-orb ${dealing ? 'is-dealing' : ''} ${offer ? 'is-ready' : ''}`} aria-hidden="true" />
     <p className="deal-status" role="status">{status}</p>
     {status === 'No group discount yet' && <p className="muted">No lab can offer this group a lower price yet. More members or a higher budget can help.</p>}
-    {offer && <p className="deal-price">{money(offer.price / 100)}</p>}
-    {offer && saved > 0 && <p className="muted">List price <s>{money(offer.standard / 100)}</s> · {saved}% less</p>}
+    {offer && <p className="deal-price">{money(offer.price)}</p>}
+    {offer && saved > 0 && <p className="muted">List price <s>{money(offer.standard)}</s> · {saved}% less</p>}
+    {offer && <small className="muted">Testnet demo price</small>}
     {offer?.rules && <small className="muted">Set by fixed rules, because the AI agents were unavailable.</small>}
     {review}
   </section>;
