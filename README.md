@@ -76,6 +76,7 @@ Each member has a private personal agent. Members combine purchasing power witho
 - [docs/SPEC.md](docs/SPEC.md): frozen product spec and MVP scope (v1.0)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): backend design
 - [docs/TESTING.md](docs/TESTING.md): how to prepare wallets and test every step
+- [docs/TESTNET.md](docs/TESTNET.md): how to run a booking as a team, with real sign-in on Arbitrum Sepolia
 - [docs/BACKEND_SPLIT.md](docs/BACKEND_SPLIT.md): who builds what, for 2 or 3 devs
 - [CLAUDE.md](CLAUDE.md): working context for contributors and coding agents
 
