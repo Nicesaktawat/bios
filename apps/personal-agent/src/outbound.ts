@@ -1,50 +1,65 @@
 import { Database } from "bun:sqlite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
-  AUTH_HEADER, Benefits, BookingRequest, BookingResponse, QuoteRequest, QuoteResponse, ReportResponse, signAgentRequest, toJson,
-  type Delegated, type Domain,
+  AUTH_META, Benefits, BookingRequest, BookingResponse, QuoteRequest, QuoteResponse, ReportRequest, ReportResponse, signAgentRequest, toJson,
+  toolRequest, type Delegated, type Domain,
 } from "@plc/protocol/messages";
 import type { Address, LocalAccount } from "viem";
-import type { z } from "zod";
+import { z } from "zod";
 
+/** `url` is where the lab agent runs. Its MCP server is at /mcp. */
 export type Lab = { id: string; url: string; provider: Address };
 
+const TIMEOUT = 10_000;
+const Failure = z.object({ status: z.number(), error: z.string() });
+
 /**
- * The only file that sends anything off this machine. Each request body has a strict schema,
- * so an extra field throws instead of leaving. Every call is written to the disclosure log first.
+ * The only file that sends anything off this machine. It calls the tools of a lab's MCP server.
+ * Each call has a strict schema, so an extra field throws instead of leaving.
+ * Every call is written to the disclosure log first.
  */
 export function createOutbound(o: { db: Database; domain: Domain; agent: LocalAccount; now: () => number; fetch: typeof fetch }) {
-  async function call<T extends z.ZodType>(lab: Lab, method: "GET" | "POST", path: string, body: string, fields: string[], response: T, auth?: Delegated): Promise<z.infer<T>> {
+  async function call<S extends z.ZodType, T extends z.ZodType>(lab: Lab, tool: string, schema: S, input: z.input<S>, response: T, auth: Delegated): Promise<z.infer<T>> {
+    const args = toJson(schema.parse(input));
     o.db.query("INSERT INTO disclosures (at, recipient, request, fields) VALUES (?, ?, ?, ?)").run(
-      o.now(), lab.id, `${method} ${path}`, JSON.stringify(auth ? [...fields, "wallet address", "agent address"] : fields));
-    const headers: Record<string, string> = body ? { "content-type": "application/json" } : {};
-    if (auth) {
-      headers[AUTH_HEADER] = await signAgentRequest(o.domain, o.agent, auth, { provider: lab.provider, method, path, body }, o.now());
+      o.now(), lab.id, tool, JSON.stringify([...Object.keys(input as object), "wallet address", "agent address"]));
+    const proof = await signAgentRequest(o.domain, o.agent, auth, toolRequest(lab.provider, tool, args), o.now());
+
+    const client = new Client({ name: "personal-agent", version: "0.1.0" });
+    let result;
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", lab.url), {
+        fetch: (url, init) => o.fetch(url, { ...init, redirect: "error" }),
+      }), { timeout: TIMEOUT });
+      result = await client.callTool({ name: tool, arguments: JSON.parse(args), _meta: { [AUTH_META]: proof } }, undefined, { timeout: TIMEOUT });
+    } catch {
+      throw new LabError(503, "no answer");
+    } finally {
+      await client.close().catch(() => {});
     }
-    const res = await o.fetch(new URL(path, lab.url), {
-      method, headers, body: body || undefined, redirect: "error", signal: AbortSignal.timeout(10_000),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new LabError(res.status, text.slice(0, 200));
-    return response.parse(JSON.parse(text));
+    const [content] = result.content as { type: string; text?: string }[];
+    const body = JSON.parse(content?.text ?? "null");
+    if (result.isError) {
+      const failure = Failure.safeParse(body);
+      throw failure.success ? new LabError(failure.data.status, failure.data.error.slice(0, 200)) : new LabError(502, "unreadable answer");
+    }
+    return response.parse(body);
   }
 
-  const post = <S extends z.ZodType, T extends z.ZodType>(lab: Lab, path: string, schema: S, body: z.input<S>, response: T, auth: Delegated) =>
-    call(lab, "POST", path, toJson(schema.parse(body)), Object.keys(body as object), response, auth);
-
   return {
-    benefits: (lab: Lab, auth: Delegated) => call(lab, "GET", "/benefits", "", [], Benefits, auth),
-    quote: (lab: Lab, auth: Delegated, body: z.input<typeof QuoteRequest>) => post(lab, "/quotes", QuoteRequest, body, QuoteResponse, auth),
-    book: (lab: Lab, auth: Delegated, body: z.input<typeof BookingRequest>) => post(lab, "/bookings", BookingRequest, body, BookingResponse, auth),
-    report: (lab: Lab, auth: Delegated, bookingId: string) =>
-      call(lab, "GET", `/bookings/${encodeURIComponent(bookingId)}/report`, "", ["booking id"], ReportResponse, auth),
+    benefits: (lab: Lab, auth: Delegated) => call(lab, "get_benefits", z.strictObject({}), {}, Benefits, auth),
+    quote: (lab: Lab, auth: Delegated, input: z.input<typeof QuoteRequest>) => call(lab, "request_quote", QuoteRequest, input, QuoteResponse, auth),
+    book: (lab: Lab, auth: Delegated, input: z.input<typeof BookingRequest>) => call(lab, "book", BookingRequest, input, BookingResponse, auth),
+    report: (lab: Lab, auth: Delegated, bookingId: string) => call(lab, "get_report", ReportRequest, { bookingId }, ReportResponse, auth),
   };
 }
 export type Outbound = ReturnType<typeof createOutbound>;
 
 export class LabError extends Error {
   readonly status: number;
-  constructor(status: number, body: string) {
-    super(`Lab answered ${status}: ${body}`);
+  constructor(status: number, message: string) {
+    super(`Lab answered ${status}: ${message}`);
     this.status = status;
   }
 }

@@ -48,7 +48,9 @@ export function isLocalRequest(url: string, origin: string | undefined, allowedO
 
 // --- Agent-to-agent request authentication ---
 
-export const AUTH_HEADER = "x-plc-auth";
+/** Agents talk over MCP. The signed proof travels in the `_meta` of each tool call. */
+export const AUTH_META = "plc/auth";
+export const toolRequest = (provider: Address, tool: string, args: string) => ({ provider, method: "tools/call", path: tool, body: args });
 const MAX_SKEW_SECONDS = 120;
 
 export const Delegated = z.strictObject({ delegation: AgentDelegation, delegationSignature: zHex });

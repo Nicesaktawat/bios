@@ -73,6 +73,7 @@ export const QuoteResponse = z.discriminatedUnion("kind", [
 ]);
 
 export const BookingRequest = z.strictObject({ agreementId: zBytes32 });
+export const ReportRequest = z.strictObject({ bookingId: z.string().max(64) });
 export const BookingResponse = z.strictObject({ bookingId: z.string().max(64), ticket: z.string().max(64) });
 
 export const LabReport = z.strictObject({

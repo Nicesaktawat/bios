@@ -4,7 +4,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createLab } from "@plc/lab-agent";
 import { chainReads, chains, createChainClient, getDeployment, LOCAL_CHAIN_ID, memberIntents, mockKlerosAbi, mockUSDCAbi, type TxIntent } from "@plc/protocol/chain";
 import { localAccounts, startLocalChain } from "@plc/protocol/chain/local";
-import { AUTH_HEADER, delegationTypedData, signAgentRequest, toJson } from "@plc/protocol/messages";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { AUTH_META, delegationTypedData, signAgentRequest, toJson, toolRequest } from "@plc/protocol/messages";
 import { createWalletClient, erc20Abi, http, parseEther, toFunctionSelector, type Account, type Address, type Hex, type PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { demoLabs } from "../../lab-agent/src/catalog.ts";
@@ -78,6 +79,19 @@ async function makeLab(index = 0, options: LabOptions = {}) {
 }
 type Lab = Awaited<ReturnType<typeof makeLab>>;
 
+/** Any MCP client on the network, talking to a lab. */
+async function mcpClient(lab: Lab) {
+  const c = new Client({ name: "stranger", version: "0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL("http://lab.test/mcp"), {
+    fetch: (async (input: URL, init: RequestInit) => lab.app.request(input.pathname, init)) as unknown as typeof fetch,
+  }));
+  const use = async (name: string, args = {}, auth?: string): Promise<Json> => {
+    const res = await c.callTool({ name, arguments: args, _meta: auth ? { [AUTH_META]: auth } : undefined });
+    return JSON.parse((res.content as { text: string }[])[0]!.text);
+  };
+  return { list: () => c.listTools(), use };
+}
+
 type MemberOptions = { maxPrice?: bigint; style?: Style; tamper?: (path: string, body: Json) => Json };
 async function makeMember(labs: Lab[], options: MemberOptions = {}) {
   const [member, agent] = [await funded(1_500_000n), key()];
@@ -86,10 +100,15 @@ async function makeMember(labs: Lab[], options: MemberOptions = {}) {
     client, chainId: CHAIN, agent, dbPath: ":memory:", now, uiOrigins: ["http://localhost:5173"],
     labs: labs.map((l) => ({ id: l.id, url: `http://${l.id}.test`, provider: l.account.address })),
     fetch: (async (input: URL, init: RequestInit) => {
-      sent.push({ url: input.href, headers: JSON.stringify(init.headers), body: String(init.body ?? "") });
+      const headers = Object.fromEntries(new Headers(init.headers));
+      sent.push({ url: input.href, headers: JSON.stringify(headers), body: String(init.body ?? "") });
       const res = await labs.find((l) => input.hostname === `${l.id}.test`)!.app.request(input.pathname, init);
-      if (!options.tamper || !res.ok) return res;
-      return new Response(toJson(options.tamper(input.pathname, await res.json())), { status: 200 });
+      const request = init.body ? JSON.parse(String(init.body)) as Json : {};
+      if (!options.tamper || request.method !== "tools/call") return res;
+      const answer = await res.json() as Json;
+      const [content] = answer.result.content;
+      if (!answer.result.isError) content.text = toJson(options.tamper(request.params.name, JSON.parse(content.text)));
+      return Response.json(answer);
     }) as unknown as typeof fetch,
   });
   const pa = async (method: string, path: string, body?: unknown, headers = {}) => {
@@ -192,7 +211,9 @@ test("PRIVACY: lab values and goals never leave the member's machine", async () 
   } finally {
     console.error = original;
   }
-  const headers = w.sent.map((s) => atob(JSON.parse(s.headers)[AUTH_HEADER] ?? ""));
+  const calls = w.sent.filter((s) => s.body).map((s) => JSON.parse(s.body)).filter((b) => b.method === "tools/call").map((b) => b.params);
+  expect(calls.length).toBeGreaterThan(4);
+  const proofs = calls.map((c) => atob(c._meta[AUTH_META]));
   const labDb = w.lab.db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()
     .map(({ name }) => JSON.stringify(w.lab.db.query(`SELECT * FROM ${name}`).all()));
   // Every transaction sent to the chain during the journey, as hex and as text.
@@ -202,16 +223,19 @@ test("PRIVACY: lab values and goals never leave the member's machine", async () 
       calldata.push(tx.input, Buffer.from(tx.input.slice(2), "hex").toString("latin1"));
     }
   }
-  const outside = [toJson(w.sent), ...headers, ...calldata, ...labDb, ...errors].join("\n");
+  const outside = [toJson(w.sent), ...proofs, ...calldata, ...labDb, ...errors].join("\n");
   expect(outside).toContain("Reason code: incomplete"); // the search does reach the dispute evidence
   for (const secret of ["6.4173", "64173", "143.9172", "1439172", "2019-03-07", "metabolic_health"]) {
     expect(outside).not.toContain(secret);
   }
-  const allowed: Record<string, string[]> = { "/quotes": ["commitmentId", "slot", "targetPrice"], "/bookings": ["agreementId"] };
-  for (const s of w.sent.filter((s) => s.body)) {
-    expect(Object.keys(JSON.parse(s.body)).sort()).toEqual(allowed[new URL(s.url).pathname]!);
+  const allowed: Record<string, string[]> = {
+    get_benefits: [], request_quote: ["commitmentId", "slot", "targetPrice"], book: ["agreementId"], get_report: ["bookingId"],
+  };
+  for (const c of calls) {
+    expect(Object.keys(c.arguments).sort()).toEqual(allowed[c.name]!);
+    expect(Object.keys(c._meta)).toEqual([AUTH_META]);
   }
-  expect((await w.pa("GET", "/disclosures")).body).toHaveLength(w.sent.length);
+  expect((await w.pa("GET", "/disclosures")).body).toHaveLength(calls.length);
 }, 30_000);
 
 test("the agent's own key cannot spend the member's money", async () => {
@@ -234,7 +258,7 @@ test("member ceiling and lab floor hold", async () => {
 
 test("rejects terms the lab changed after agreeing", async () => {
   let change = (_: Json) => {};
-  const t = await world({ tamper: (path, body) => { if (path === "/quotes" && body.kind === "terms") change(body); return body; } });
+  const t = await world({ tamper: (path, body) => { if (path === "request_quote" && body.kind === "terms") change(body); return body; } });
   await t.toGroupPrice();
   for (const [tamper, reason] of [
     [(b: Json) => { b.terms.price = "1"; }, "bad signature"],
@@ -249,7 +273,7 @@ test("rejects terms the lab changed after agreeing", async () => {
 
 test("rejects a tampered report", async () => {
   const t = await world({ tamper: (path, body) => {
-    if (path.endsWith("/report")) body.report = body.report.replace(/"value":[\d.]+/, '"value":1');
+    if (path === "get_report") body.report = body.report.replace(/"value":[\d.]+/, '"value":1');
     return body;
   } });
   const { id } = await t.toEvidence("complete");
@@ -259,18 +283,19 @@ test("rejects a tampered report", async () => {
 
 test("lab: only the delegated agent gets the report, and requests cannot be replayed", async () => {
   const { booking } = await w.toEvidence("complete");
-  const path = `/bookings/${booking}/report`;
-  const get = async (headers = {}) => (await w.lab.app.request(path, { headers })).status;
-  const headerFor = async (member: ReturnType<typeof key>, agent: ReturnType<typeof key>, signer = agent) => {
+  const lab = await mcpClient(w.lab);
+  const get = async (auth?: string) => (await lab.use("get_report", { bookingId: booking }, auth)).status ?? 200;
+  const proofFor = async (member: ReturnType<typeof key>, agent: ReturnType<typeof key>, signer = agent, tool = "get_report", args: Json = { bookingId: booking }) => {
     const delegation = { member: member.address, agent: agent.address, expiresAt: BigInt(now() + 100) };
     const delegationSignature = await member.signTypedData(delegationTypedData(domain, delegation));
-    return { [AUTH_HEADER]: await signAgentRequest(domain, signer, { delegation, delegationSignature },
-      { provider: w.lab.account.address, method: "GET", path, body: "" }, now()) };
+    return signAgentRequest(domain, signer, { delegation, delegationSignature }, toolRequest(w.lab.account.address, tool, toJson(args)), now());
   };
   expect(await get()).toBe(401);
-  expect(await get(await headerFor(key(), key()))).toBe(404);
-  expect(await get(await headerFor(w.member, w.agent, key()))).toBe(401);
-  const good = await headerFor(w.member, w.agent);
+  expect(await get(await proofFor(key(), key()))).toBe(404);
+  expect(await get(await proofFor(w.member, w.agent, key()))).toBe(401);
+  expect(await get(await proofFor(w.member, w.agent, w.agent, "book"))).toBe(401); // signed for another tool
+  expect(await get(await proofFor(w.member, w.agent, w.agent, "get_report", { bookingId: "other" }))).toBe(401); // other arguments
+  const good = await proofFor(w.member, w.agent);
   expect(await get(good)).toBe(200);
   expect(await get(good)).toBe(401);
   expect((await w.lab.app.request("/demo/bookings")).status).toBe(404); // demo controls are not on the public app
@@ -312,10 +337,12 @@ test("no quote before the group price is fixed, and the last seat goes to one me
 
 test("the lab discount is only for treasury members", async () => {
   await w.passport();
-  const catalog = await (await w.lab.app.request("/catalog")).json() as Json;
+  const lab = await mcpClient(w.lab);
+  expect((await lab.list()).tools.map((t) => t.name)).toEqual(["get_catalog", "get_benefits", "request_quote", "book", "get_report"]);
+  const catalog = await lab.use("get_catalog");
   expect(JSON.stringify(catalog)).not.toContain("offerId");
   expect(catalog.services[0].slots.map((s: Json) => s.id)).not.toContain("member-day-3");
-  expect((await w.lab.app.request("/benefits")).status).toBe(401);
+  expect((await lab.use("get_benefits")).status).toBe(401);
   expect((await w.pa("POST", "/commitments", choice)).body.error).toContain("only for treasury members");
   await w.act("/membership", { amount: 1_500_000n });
   const { offers } = (await w.pa("GET", "/offers")).body;

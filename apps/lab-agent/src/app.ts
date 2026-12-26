@@ -3,15 +3,18 @@ import {
   chainReads, FEE_BPS, getDeployment, labActions, newAgreementId, newSalt, saltedCommitment, type Signer, type SupportedChainId, type Terms,
 } from "@plc/protocol/chain";
 import {
-  AUTH_HEADER, BookingRequest, digestOf, isLocalRequest, QuoteRequest, reportTypedData, toJson, verifyAgentRequest,
+  AUTH_META, BookingRequest, digestOf, isLocalRequest, QuoteRequest, ReportRequest, reportTypedData, toJson, toolRequest, verifyAgentRequest,
   type LabReport, type ReadableTerms,
 } from "@plc/protocol/messages";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { BaseError, ContractFunctionRevertedError, isAddressEqual, type Address, type Hex, type PublicClient } from "viem";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { syntheticResults, type LabService } from "./catalog.ts";
 import { respond } from "./negotiation.ts";
 
@@ -35,6 +38,9 @@ const DAY = 86_400;
 const refuse = (status: 400 | 401 | 403 | 404 | 409, message: string): never => {
   throw new HTTPException(status, { message });
 };
+
+/** `args` is the exact JSON the agent signed. */
+type Call = { tool: string; args: string; auth?: string };
 
 type QuoteRow = { agreement_id: Hex; commitment_id: string; member: Address; service_id: string; slot: string; price: string; expires_at: number };
 type BookingRow = { id: string; agreement_id: Hex; member: Address; service_id: string; ticket: string; report: string | null; salt: Hex | null; signature: Hex | null };
@@ -98,11 +104,9 @@ export async function createLab(config: LabConfig) {
     WHERE q.service_id = ? AND q.slot = ? AND q.commitment_id != ? AND (b.id IS NOT NULL OR q.expires_at > ?)
   `).get(serviceId, slot, exceptCommitment, now())!.n;
 
-  async function authenticate(c: Context, body: string) {
+  async function authenticate(call: Call) {
     try {
-      const { member, nonce } = await verifyAgentRequest(domain, c.req.header(AUTH_HEADER), {
-        provider: account.address, method: c.req.method, path: c.req.path, body,
-      }, now());
+      const { member, nonce } = await verifyAgentRequest(domain, call.auth, toolRequest(account.address, call.tool, call.args), now());
       db.query("DELETE FROM nonces WHERE seen_at < ?").run(now() - 600);
       if (db.query("INSERT OR IGNORE INTO nonces VALUES (?, ?)").run(nonce, now()).changes === 0) throw new Error("request replayed");
       return member;
@@ -112,23 +116,26 @@ export async function createLab(config: LabConfig) {
   }
 
   const json = (c: Context, value: unknown) => c.body(toJson(value), 200, { "content-type": "application/json" });
+  /** What a caller may know about an error. */
+  const explain = (error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 500; message: string } => {
+    if (error instanceof HTTPException) return { status: error.status as 400, message: error.message };
+    if (error instanceof BaseError) {
+      const revert = error.walk((e) => e instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null;
+      return revert ? { status: 409, message: `contract refused: ${revert.data?.errorName ?? "reverted"}` } : { status: 500, message: "chain is not reachable" };
+    }
+    if (error instanceof ZodError || error instanceof SyntaxError) return { status: 400, message: "invalid request" };
+    console.error(error);
+    return { status: 500, message: "internal error" };
+  };
   const guarded = () => {
     const app = new Hono();
     app.use(bodyLimit({ maxSize: 20_000 }));
     app.onError((error, c) => {
-      if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
-      if (error instanceof BaseError) {
-        const revert = error.walk((e) => e instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null;
-        return revert ? c.json({ error: `contract refused: ${revert.data?.errorName ?? "reverted"}` }, 409) : c.json({ error: "chain is not reachable" }, 500);
-      }
-      if (error instanceof ZodError || error instanceof SyntaxError) return c.json({ error: "invalid request" }, 400);
-      console.error(error);
-      return c.json({ error: "internal error" }, 500);
+      const { status, message } = explain(error);
+      return c.json({ error: message }, status);
     });
     return app;
   };
-
-  const app = guarded();
 
   const describe = (s: LabService, member: boolean) => ({
     serviceId: s.serviceId, title: s.title, items: s.items, standardPrice: s.standardPrice,
@@ -140,28 +147,27 @@ export async function createLab(config: LabConfig) {
   });
 
   /** For anyone: standard prices only. */
-  app.get("/catalog", (c) => json(c, {
+  const getCatalog = async () => ({
     provider: account.address, name: config.name, services: services.map((s) => describe(s, false)),
-  }));
+  });
 
   /**
    * "I belong to the treasury, what can I use?" Always returns the full list, so the question
    * itself says nothing about the member's health.
    */
-  app.get("/benefits", async (c) => {
-    const member = await authenticate(c, "");
+  const getBenefits = async (call: Call) => {
+    const member = await authenticate(call);
     const { available, reserved } = await reads.balances(member);
     if (available + reserved === 0n) return refuse(403, "only for treasury members");
-    return json(c, {
+    return {
       provider: account.address, name: config.name,
       services: services.map((s) => ({ ...describe(s, true), offerId: currentOffer(s.serviceId)! })),
-    });
-  });
+    };
+  };
 
-  app.post("/quotes", async (c) => {
-    const body = await c.req.text();
-    const member = await authenticate(c, body);
-    const request = QuoteRequest.parse(JSON.parse(body));
+  const requestQuote = async (call: Call) => {
+    const member = await authenticate(call);
+    const request = QuoteRequest.parse(JSON.parse(call.args));
 
     const commitment = await reads.commitment(request.commitmentId);
     if (!isAddressEqual(commitment.member, member)) return refuse(403, "not your commitment");
@@ -182,7 +188,7 @@ export async function createLab(config: LabConfig) {
     const answer = respond(state, request.targetPrice ?? state.ask, floor);
     if (!answer.accept) {
       db.query("INSERT OR REPLACE INTO negotiations VALUES (?, ?, ?)").run(key, answer.ask.toString(), answer.counters);
-      return json(c, { kind: "counter", price: answer.ask });
+      return { kind: "counter", price: answer.ask };
     }
 
     const agreementId = newAgreementId();
@@ -198,13 +204,12 @@ export async function createLab(config: LabConfig) {
     };
     db.query("INSERT INTO quotes VALUES (?, ?, ?, ?, ?, ?, ?)").run(
       agreementId, key, member, service.serviceId, slot.id, answer.price.toString(), now() + QUOTE_TTL);
-    return json(c, { kind: "terms", terms, signature: await actions.signTerms(terms), readable, salt });
-  });
+    return { kind: "terms", terms, signature: await actions.signTerms(terms), readable, salt };
+  };
 
-  app.post("/bookings", async (c) => {
-    const body = await c.req.text();
-    const member = await authenticate(c, body);
-    const { agreementId } = BookingRequest.parse(JSON.parse(body));
+  const book = async (call: Call) => {
+    const member = await authenticate(call);
+    const { agreementId } = BookingRequest.parse(JSON.parse(call.args));
     const quote = db.query<QuoteRow, [string]>("SELECT * FROM quotes WHERE agreement_id = ?").get(agreementId);
     if (!quote || !isAddressEqual(quote.member, member)) return refuse(404, "unknown agreement");
     const find = () => db.query<BookingRow, [string]>("SELECT * FROM bookings WHERE agreement_id = ?").get(agreementId);
@@ -215,19 +220,62 @@ export async function createLab(config: LabConfig) {
         crypto.randomUUID(), agreementId, member, quote.service_id, `LAB-${newSalt().slice(2, 10).toUpperCase()}`);
     }
     const booking = find()!;
-    return json(c, { bookingId: booking.id, ticket: booking.ticket });
-  });
+    return { bookingId: booking.id, ticket: booking.ticket };
+  };
 
   const bookingById = (id: string) =>
     db.query<BookingRow, [string]>("SELECT * FROM bookings WHERE id = ?").get(id) ?? refuse(404, "unknown booking");
 
-  app.get("/bookings/:id/report", async (c) => {
-    const member = await authenticate(c, "");
-    const booking = bookingById(c.req.param("id"));
+  const getReport = async (call: Call) => {
+    const member = await authenticate(call);
+    const booking = bookingById(ReportRequest.parse(JSON.parse(call.args)).bookingId);
     if (!isAddressEqual(booking.member, member)) return refuse(404, "unknown booking");
     if (!booking.report) return refuse(409, "report is not ready");
-    return json(c, { report: booking.report, salt: booking.salt, signature: booking.signature });
+    return { report: booking.report, salt: booking.salt, signature: booking.signature };
+  };
+
+  // --- What other agents see: an MCP server ---
+
+  const SIGNED = `Needs a request signed by the member's agent in _meta["${AUTH_META}"].`;
+  const none = z.strictObject({});
+  const tools: Record<string, { description: string; input: z.ZodType; run: (call: Call) => Promise<unknown> }> = {
+    get_catalog: { description: "Standard prices, for anyone.", input: none, run: getCatalog },
+    get_benefits: { description: `What a treasury member can use, with the group offer of each service. ${SIGNED}`, input: none, run: getBenefits },
+    request_quote: { description: `Bargain for a price. Answers with a counter-offer or with signed terms. ${SIGNED}`, input: QuoteRequest, run: requestQuote },
+    book: { description: `Book after the agreement is funded on chain. ${SIGNED}`, input: BookingRequest, run: book },
+    get_report: { description: `The signed report, for the member who booked. ${SIGNED}`, input: ReportRequest, run: getReport },
+  };
+
+  function mcpServer() {
+    // The low-level server keeps the arguments exactly as sent, which the signature check needs.
+    const server = new Server({ name: "lab-agent", version: "0.1.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: Object.entries(tools).map(([name, tool]) => ({
+        name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }) as { type: "object" },
+      })),
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      try {
+        const tool = Object.hasOwn(tools, params.name) ? tools[params.name]! : refuse(404, "unknown tool");
+        const auth = params._meta?.[AUTH_META];
+        const result = await tool.run({ tool: params.name, args: JSON.stringify(params.arguments ?? {}), auth: typeof auth === "string" ? auth : undefined });
+        return { content: [{ type: "text", text: toJson(result) }] };
+      } catch (error) {
+        const { status, message } = explain(error);
+        return { isError: true, content: [{ type: "text", text: toJson({ status, error: message }) }] };
+      }
+    });
+    return server;
+  }
+
+  const app = guarded();
+  // Stateless: every request stands alone and proves itself, so there is no session to steal.
+  app.post("/mcp", async (c) => {
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    await mcpServer().connect(transport);
+    return transport.handleRequest(c.req.raw);
   });
+  app.all("/mcp", (c) => c.body(null, 405, { allow: "POST" }));
 
   // Demo controls are a separate app so they can listen on loopback only.
   const demo = guarded();

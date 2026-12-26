@@ -19,6 +19,7 @@
     "apps/lab-agent": {
       "name": "@plc/lab-agent",
       "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "@plc/protocol": "workspace:*",
         "hono": "^5.0.6",
         "viem": "^2.58.15",

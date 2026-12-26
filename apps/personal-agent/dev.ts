@@ -40,7 +40,7 @@ for (const n of [1, 2, 3]) {
   if (isLocal) await rpc.request({ method: "anvil_setBalance", params: [provider, toHex(parseEther("10"))] } as never);
   const url = `http://127.0.0.1:${4000 + n}`;
   run("apps/lab-agent/src/main.ts", { LAB_KEY, LAB_ID: `lab-${n}`, PORT: String(4000 + n), DEMO_PORT: String(4010 + n), DB_PATH: dbPath(`lab-${n}`) });
-  await waitFor(`${url}/catalog`); // in order, so Lab 1 always has offer 1
+  await waitFor(`${url}/mcp`); // in order, so Lab 1 always has offer 1
   labs.push({ id: `lab-${n}`, url, provider });
 }
 for (const n of [1, 2, 3]) {
