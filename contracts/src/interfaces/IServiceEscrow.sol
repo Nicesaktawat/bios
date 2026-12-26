@@ -27,7 +27,7 @@ interface IServiceEscrow {
         uint64 quoteExpiry;
         uint64 cancelBy;
         uint64 deliverBy;
-        uint32 reviewWindow; // seconds
+        uint32 reviewWindow; // seconds, 1 hour to 30 days
         bytes32 termsCommitment; // salted commitment to the readable terms
     }
 

@@ -73,6 +73,12 @@ export function journey({ chainId, rpcUrl, lab, members, log = console.log }: Jo
   return {
     reads,
     client,
+    intents,
+    labDo,
+    send,
+    createOffer,
+    commit,
+    deliver,
     async normal() {
       log("Normal journey");
       const offerId = await createOffer(5);

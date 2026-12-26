@@ -50,6 +50,11 @@ export function labActions(client: PublicClient, lab: Signer) {
       const { request } = await client.simulateContract({ ...escrow, functionName: "submitEvidence", args: [agreementId, evidenceCommitment], account: lab.account });
       return (await mined(await lab.writeContract(request))).transactionHash;
     },
+    /** Collects payment when the member stays silent. Works only after the review window. */
+    async finalize(agreementId: Hex) {
+      const { request } = await client.simulateContract({ ...escrow, functionName: "finalize", args: [agreementId], account: lab.account });
+      return (await mined(await lab.writeContract(request))).transactionHash;
+    },
     /** Voluntary full refund, any time before settlement or dispute. */
     async cancel(agreementId: Hex) {
       const { request } = await client.simulateContract({ ...escrow, functionName: "cancel", args: [agreementId], account: lab.account });

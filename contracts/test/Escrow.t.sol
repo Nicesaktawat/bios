@@ -100,7 +100,7 @@ contract EscrowTest is Base {
         t.feeBps = 0;
         openFails(t, E.InvalidTerms.selector);
         t = makeTerms(alice, commitmentId, T5);
-        t.reviewWindow = 0;
+        t.reviewWindow = 1 hours - 1;
         openFails(t, E.InvalidTerms.selector);
         t = makeTerms(alice, commitmentId, T5);
         t.reviewWindow = 30 days + 1;

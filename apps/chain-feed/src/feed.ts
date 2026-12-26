@@ -24,7 +24,7 @@ export function createFeed({ chainId, rpcUrl, pollMs = 2000 }: { chainId: Suppor
     while (next <= head && !stopped) {
       const to = head - next >= MAX_RANGE ? next + MAX_RANGE - 1n : head;
       const found = await readEvents(client, chainId, next, to);
-      events.push(...found.map(serializeEvent));
+      events.push(...found.map((e) => serializeEvent(e, chainId)));
       next = to + 1n;
       if (found.length) wake();
     }

@@ -16,6 +16,7 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
     using SafeERC20 for IERC20;
 
     uint16 public constant FEE_BPS = 500;
+    uint32 public constant MIN_REVIEW_WINDOW = 1 hours; // so the member always has time to dispute
     uint32 public constant MAX_REVIEW_WINDOW = 30 days;
     uint256 public constant RULING_CHOICES = 3; // 1 refund, 2 pay the provider, 3 split. 0 = jurors refused, also split
 
@@ -62,7 +63,7 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
         if (msg.sender != t.member) revert OnlyMember();
         if (
             t.agreementId == bytes32(0) || t.feeBps != FEE_BPS || t.deliverBy <= block.timestamp
-                || t.cancelBy > t.deliverBy || t.reviewWindow == 0 || t.reviewWindow > MAX_REVIEW_WINDOW
+                || t.cancelBy > t.deliverBy || t.reviewWindow < MIN_REVIEW_WINDOW || t.reviewWindow > MAX_REVIEW_WINDOW
         ) revert InvalidTerms();
         if (block.timestamp > t.quoteExpiry) revert QuoteExpired();
         if (agreements[t.agreementId].status != Status.None) revert AgreementExists();

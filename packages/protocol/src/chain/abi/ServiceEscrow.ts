@@ -81,6 +81,19 @@ export const serviceEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "MIN_REVIEW_WINDOW",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "RULING_CHOICES",
     "inputs": [],
     "outputs": [

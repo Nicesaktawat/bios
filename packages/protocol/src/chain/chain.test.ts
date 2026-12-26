@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { erc20Abi, type Address } from "viem";
-import { DISPUTE_REASONS, disputeEvidence, memberIntents, readEvents, saltedCommitment, serializeEvent, type Deployment } from "./index.ts";
+import { DISPUTE_REASONS, disputeEvidence, memberIntents, readEvents, saltedCommitment, serializeEvent, type Deployment, type Terms } from "./index.ts";
 import { journey } from "./scripts/journey.ts";
 import { localAccounts, startLocalChain } from "./scripts/local-chain.ts";
 
@@ -39,14 +39,58 @@ test("disputed journey: refund, pay the lab, and split", async () => {
 }, 60_000);
 
 test("events decode, serialize and tell the whole story", async () => {
-  const events = (await readEvents(j.client, 31337, BigInt(d.deployBlock), await j.client.getBlockNumber())).map(serializeEvent);
+  const events = (await readEvents(j.client, 31337, BigInt(d.deployBlock), await j.client.getBlockNumber())).map((e) => serializeEvent(e, 31337));
   const count = (name: string) => events.filter((e) => e.name === name).length;
   expect(count("Committed")).toBe(8);
   expect(count("AgreementOpened")).toBe(4);
   expect(count("AgreementClosed")).toBe(4);
   expect(count("DisputeOpened")).toBe(3);
+  expect(events.every((e) => e.simulatedCourt)).toBe(true);
   expect(JSON.parse(JSON.stringify(events))).toEqual(events);
 }, 20_000);
+
+async function skipTime(seconds: number) {
+  await j.client.request({ method: "evm_increaseTime", params: [seconds] } as never);
+  await j.client.request({ method: "evm_mine" } as never);
+}
+
+test("a silent member cannot block payment: the lab finalizes after the review window", async () => {
+  const offerId = await j.createOffer(1);
+  const commitmentId = await j.commit(localAccounts.members[0]!, offerId);
+  await j.labDo.closeOffer(offerId);
+  const { terms } = await j.deliver(commitmentId, 1_500000n);
+  await expect(j.labDo.finalize(terms.agreementId)).rejects.toThrow("TooEarly");
+  await skipTime(terms.reviewWindow + 1);
+  await j.labDo.finalize(terms.agreementId);
+  expect((await j.reads.agreement(terms.agreementId)).status).toBe("Settled");
+}, 30_000);
+
+test("a member can close an abandoned offer and get the reservation back", async () => {
+  const member = localAccounts.members[0]!;
+  const offerId = await j.createOffer(5);
+  const commitmentId = await j.commit(member, offerId);
+  const before = await j.reads.balances(alice);
+  await skipTime(3601);
+  await j.send(member, j.intents.closeOffer(offerId));
+  await j.send(member, j.intents.releaseCommitment(commitmentId));
+  expect((await j.reads.offer(offerId)).status).toBe("Failed");
+  expect(await j.reads.balances(alice)).toEqual({ available: before.available + 1_500000n, reserved: before.reserved - 1_500000n });
+}, 30_000);
+
+test("open and dispute summaries tell the member what they agree to", () => {
+  const hex = `0x${"11".repeat(32)}` as const;
+  const terms: Terms = {
+    agreementId: hex, member: alice, provider: localAccounts.lab.address, commitmentId: 1n, price: 1_300000n, feeBps: 500,
+    quoteExpiry: 4_000_000_000n, cancelBy: 4_000_000_000n, deliverBy: 4_000_086_400n, reviewWindow: 5400, termsCommitment: hex,
+  };
+  const { summary } = memberIntents(31337).open(terms, "0x");
+  for (const part of ["1.3 test USDC", "5% platform fee", "until 2096-10-02 07:06 UTC", "by 2096-10-03 07:06 UTC", "90 minutes to dispute", "simulated court"]) {
+    expect(summary).toContain(part);
+  }
+  expect(memberIntents(31337).open({ ...terms, cancelBy: 0n }, "0x").summary).toContain("You cannot cancel");
+  const evidence = { agreementId: hex, reason: DISPUTE_REASONS[0], deliverBy: 1n, evidenceCommitment: hex };
+  expect(memberIntents(31337).dispute(evidence, 1n).summary).toContain("simulated court");
+});
 
 test("member intents are JSON-safe and unsigned", () => {
   const intent = memberIntents(31337).commit(1n, 1_500000n);

@@ -105,7 +105,7 @@ struct Terms {
     uint64 quoteExpiry;
     uint64 cancelBy;
     uint64 deliverBy;
-    uint32 reviewWindow;      // seconds
+    uint32 reviewWindow;      // seconds, 1 hour to 30 days
     bytes32 termsCommitment;  // salted commitment to the readable terms
 }
 
@@ -143,10 +143,11 @@ Refunds go to the member's treasury balance, where they can be withdrawn. The pl
 | Linking the contracts | The deployer calls `treasury.setEscrow` once. It can never change. |
 | Platform fee | `open` rejects terms unless `feeBps` is exactly 500, so a lab cannot sign a lower fee. |
 | `open` | Also checks that the commitment is the caller's own, unused, for this lab's successfully closed offer, before `bookBy`, and priced at or below the group price. |
+| Review window | `open` rejects a window under 1 hour or over 30 days, so the member always has time to dispute. |
 | Refunds | The escrow approves the exact amount and `credit` pulls it, so a balance never rises without money behind it. |
 | Kleros fee | `dispute` needs exactly `disputeFee()`. Kleros keeps any excess. |
 | Dispute evidence | `dispute` forwards the text to the Kleros evidence module. The contract cannot check it, so always build it with `disputeEvidence` from `@plc/protocol/chain`. |
-| Simulated rulings | Only on the local chain. The deployed escrow's court cannot be swapped for a mock. |
+| Simulated rulings | Only on the local chain, where `TxIntent.summary` and every feed event (`simulatedCourt`) say so. The deployed escrow's court cannot be swapped for a mock. |
 | Disputed demo booking | Uses its own second offer, because a wallet gets one commitment per offer. |
 
 The signed `Terms` format is fixed by `IServiceEscrow.sol`, with a test vector in `packages/protocol/src/chain/fixtures/terms-vector.json`. `TxIntent.value` is wei as a decimal string.

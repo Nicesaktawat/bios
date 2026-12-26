@@ -1,6 +1,6 @@
 import { parseEventLogs, type PublicClient } from "viem";
 import { longevityTreasuryAbi, serviceEscrowAbi } from "./abi/index.ts";
-import { getDeployment } from "./deployments.ts";
+import { getDeployment, isSimulatedCourt } from "./deployments.ts";
 
 const abi = [...longevityTreasuryAbi, ...serviceEscrowAbi] as const;
 
@@ -12,13 +12,14 @@ export async function readEvents(client: PublicClient, chainId: number, fromBloc
 }
 export type ChainEvent = Awaited<ReturnType<typeof readEvents>>[number];
 
-/** JSON-safe form: bigints become decimal strings. */
-export function serializeEvent(e: ChainEvent) {
+/** JSON-safe form: bigints become decimal strings. Show disputes as "simulated" when `simulatedCourt` is true. */
+export function serializeEvent(e: ChainEvent, chainId: number) {
   return {
     id: `${e.blockNumber}-${e.logIndex}`,
     name: e.eventName,
     blockNumber: e.blockNumber!.toString(),
     txHash: e.transactionHash!,
+    simulatedCourt: isSimulatedCourt(chainId),
     args: JSON.parse(JSON.stringify(e.args, (_, v) => (typeof v === "bigint" ? v.toString() : v))) as Record<string, unknown>,
   };
 }
