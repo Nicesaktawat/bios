@@ -35,6 +35,16 @@ function group(minimum: number) {
 }
 
 describe('Group price', () => {
+  test('needs enough members who can really join that clinic', () => {
+    const { state, now, a, lab } = group(90000);
+    state.demands.find(item => item.owner === a.id)!.clinic = 'other-clinic';
+    settleRuleDeals(state, now);
+    expect(state.offers).toEqual([]);
+    state.demands.find(item => item.owner === a.id)!.clinic = lab.id;
+    settleRuleDeals(state, now);
+    expect(state.offers).toHaveLength(1);
+  });
+
   test('stays valid once members reserved a place', () => {
     const { state, now, invoke, a, lab } = group(90000);
     settleRuleDeals(state, now);

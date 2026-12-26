@@ -12,7 +12,7 @@ import { chainId } from '@/lib/wallet';
 import { AgentTalk, useAgentStatus } from './agent-ui';
 import { PassDialog, useAgreement, useWalletAction, WalletStep } from './escrow-ui';
 import type { RunNetwork } from './network';
-import { budgetOf, hasLab, MAX_PRICE, money, toPrice } from './ui';
+import { budgetOf, hasLab, listPrice, MAX_PRICE, money, toPrice } from './ui';
 
 type Campaign = NetworkView['campaigns'][number];
 type Booking = NetworkView['tickets'][number];
@@ -49,7 +49,7 @@ export function PlanCard({ plan, data, account, run, onClose }: { plan: BookingP
         <label>Location<select value={region} onChange={event => setRegion(event.target.value as typeof region)}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
         <label>Availability<select value={window} onChange={event => setWindow(event.target.value as typeof window)}>{windows.map(value => <option key={value}>{value}</option>)}</select></label>
       </div>
-      <label>Most I may pay (USDC)<input name="budget" type="number" required min="0.01" max={MAX_PRICE} step="0.01" defaultValue={plan.budgetUsdc ?? budgetOf(profile.budget)} /></label>
+      <label>Most I may pay (USDC)<input name="budget" type="number" required min="0.01" max={MAX_PRICE} step="0.01" defaultValue={plan.budgetUsdc ?? budgetOf(profile.budget, listPrice(data.clinics))} /></label>
       <small className="muted">After you approve, I join a group, let the agents bargain, reserve the place and pay into escrow without asking again. The lab gets the money only after its report. Test money only.</small>
       {joined && <p role="status">You already have a request for this place and time. Its progress is below.</p>}
       {!joined && !hasLab(data, { region, window }) && <p role="status">No lab serves this place and time yet. Choose another one.</p>}

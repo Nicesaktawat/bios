@@ -168,9 +168,10 @@ export function pendingDeals(state: NetworkState, now: number): DealBrief[] {
   for (const campaign of state.campaigns) {
     if (campaign.closesAt <= now || !campaign.rfq || !activeCollectives.has(campaign.agent)) continue;
     const eligible = counts(state, campaign.id, now);
-    const budgets = eligible.filter(item => item.status === 'Interested').map(item => item.budget).sort((a, b) => b - a);
     for (const policy of state.policies) {
       if (!activeProviders.has(policy.id)) continue;
+      // Members who chose another clinic cannot join this one, so they do not count.
+      const budgets = eligible.filter(item => item.status === 'Interested' && (!item.clinic || item.clinic === policy.id)).map(item => item.budget).sort((a, b) => b - a);
       const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
       if (previous.some(offer => offer.deadline > now)) continue;
       const capacity = available(state, policy.id);

@@ -6,6 +6,7 @@ import { useMutation } from 'convex/react';
 import { type NetworkView } from '@bios/backend/network';
 import type { Snapshot } from '@bios/backend/model';
 import { finishDemoRun, rememberDemoEmail, setDemoPlan, startDemoRun } from '@bios/backend/convex';
+import { approveSlot } from '@/lib/agent-wallet';
 import { vault } from '@/lib/health';
 import { agreementOf, pay, reserve, unreserve } from '@/lib/escrow';
 import { canRunDemoDeal } from '@/lib/demo-accounts';
@@ -155,6 +156,7 @@ export function DemoDeal({ email, data, run }: { email?: string; data: Snapshot;
     if (!campaign?.mine) {
       const profile = await vault(account).questionnaires.get('profile');
       setStatus('Asking the agents to deal');
+      await approveSlot(account, { region, window });
       const joined = await run({
         type: 'join', region, window, budget: toPrice(budgetOf(profile?.budget)), consent: true, clinic: clinic.id,
       }, 'Your agent is negotiating a group price.');

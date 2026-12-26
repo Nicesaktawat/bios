@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Activity, ArrowRight, BadgeCheck, ChevronRight, FlaskConical, MapPin, Network, ScanLine, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { defaultPolicy, issueEvidence, issueKinds, regions, service, windows, type NetworkCommand, type NetworkView, type Policy } from '@bios/backend/network';
-import { agentLock, approveSlot } from '@/lib/agent-wallet';
+import { agentHolds, agentLock, approveSlot } from '@/lib/agent-wallet';
 import { vault } from '@/lib/health';
 import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsdc, unreserve, usdcText } from '@/lib/escrow';
 import { walletError } from '@/lib/wallet';
@@ -94,6 +94,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
   async function submit(kind: keyof typeof text) {
     const done = await start(report => navigator.locks.request(agentLock(account), { ifAvailable: true }, async lock => {
       if (!lock) throw new Error('Your agent is working on this. Wait until it is done.');
+      if (kind === 'approve' && await agentHolds(account, offer)) throw new Error('Your agent already holds this place. Press Resume, and it finishes the booking.');
       const { done: success } = text[kind];
       if (kind === 'publish') return run({ type: 'publish', offer: offer.id, consent: true, ...await publishOffer(offer) }, success);
       if (kind === 'approve') return run({ type: 'approve', offer: offer.id, consent: true, ...await reserve(offer, account, report) }, success);

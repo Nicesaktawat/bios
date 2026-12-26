@@ -324,10 +324,10 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await expect(plan.getByLabel('Most I may pay (USDC)')).toHaveValue('1.5');
   expect(await prompts(member)).toBe(0);
   // Hold the message that Jamie's agent sends after reserving. Jamie must not be able to reserve a second time meanwhile.
-  let release = () => {}, holding = false;
+  let release = () => {}, holding = false, lost = false;
   const held = new Promise<void>(resolve => { release = resolve; });
   await partner.route('**/api/bios/network', async route => {
-    if ((route.request().postData() ?? '').includes('"approve"')) { holding = true; await held; }
+    if ((route.request().postData() ?? '').includes('"approve"')) { holding = true; await held; if (!lost) { lost = true; return route.abort(); } }
     await route.continue();
   });
   await click(member, 'Approve, handle it for me');
@@ -337,7 +337,10 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await click(partner, 'Pause');
   await click(partner, 'Review');
   await expect(partner.getByRole('button', { name: 'Reserve and approve' })).toBeDisabled();
-  release(); // the open window must close by itself once the agent has the place
+  release(); // this answer gets lost, so only the chain knows that the agent has the place
+  await click(partner, 'Reserve and approve');
+  await expect(partner.getByText('Your agent already holds this place.')).toBeVisible();
+  await partner.keyboard.press('Escape');
   await expect(partner.getByRole('dialog')).toHaveCount(0);
   await click(partner, 'Resume');
   const progress = member.getByRole('article', { name: 'Request progress' });

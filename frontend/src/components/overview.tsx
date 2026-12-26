@@ -8,6 +8,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Snapshot } from '@bios/backend/model';
 import { defaultPolicy, service, type ClinicListing } from '@bios/backend/network';
+import { approveSlot } from '@/lib/agent-wallet';
 import { markerUnits, vault, type Log, type Marker, type Reading } from '@/lib/health';
 import { parseSleepHours, parseSteps, seedVault } from '@/lib/seed-vault';
 import { biomeAge } from '@/lib/biome-age';
@@ -225,8 +226,10 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
     setDealing(clinic.id);
     try {
       if (!data.network.agent?.active && !await run({ type: 'connect' }, 'Agent connected.')) return;
+      const slot = { region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0] };
+      await approveSlot(data.account.id, slot);
       const joined = await run({
-        type: 'join', region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0],
+        type: 'join', ...slot,
         budget, consent: true, clinic: clinic.id,
       }, 'Your agent is negotiating a group price.');
       if (joined) router.push('/campaigns');

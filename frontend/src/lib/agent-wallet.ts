@@ -5,7 +5,7 @@ import { encodeFunctionData, erc20Abi, type Address, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { getDeployment, memberIntents, serviceEscrowAbi, waitForSuccess } from '@plc/protocol/chain';
 import type { NetworkView } from '@bios/backend/network';
-import { agreementOf, balances, confirmGroup, pay, publishOffer, reclaim, reserve, type Booking } from './escrow';
+import { agreementOf, balances, confirmGroup, holdsPlace, pay, publishOffer, reclaim, reserve, type Booking } from './escrow';
 import { chainId, client, connect, send } from './wallet';
 
 type Offer = NetworkView['campaigns'][number]['offered'][number];
@@ -46,6 +46,12 @@ export async function approveSlot(account: string, slot: Slot, limit?: number) {
   const { [slotKey(slot)]: _old, ...others } = wallet.approved ?? {};
   // A group stays open for at most seven days.
   await store.update(chainId, { approved: limit === undefined ? others : { ...others, [slotKey(slot)]: { limit, until: Date.now() + 7 * 86_400_000 } } });
+}
+
+/** True when the agent already holds a place on chain, even if the server never heard of it. */
+export async function agentHolds(account: string, offer: Offer) {
+  const wallet = await agentStore(account).get(chainId);
+  return Boolean(wallet && await holdsPlace(offer, wallet.address));
 }
 
 export type Task = { kind: 'publish' | 'reserve' | 'confirm'; offer: Offer; text: string } | { kind: 'pay'; booking: Booking; text: string };
@@ -137,14 +143,20 @@ export async function fundAgent(account: string, provider: boolean, usdc: bigint
   const signer = await connect(earlier?.owner); // money must go back to the wallet it came from
   const key = earlier?.key ?? generatePrivateKey();
   const wallet: AgentWallet = { ...earlier, id: chainId, key, address: privateKeyToAccount(key).address, owner: signer.account.address, limit, on: false };
-  await store.put(wallet); // saved before any money moves, so the money can always come back
   const [has, needs, held] = await Promise.all([client.getBalance({ address: wallet.address }), ethNeeded(provider), balances(signer.account.address)]);
   if (held.wallet < usdc) throw new Error('Your wallet does not have that much test USDC.');
+  await store.put(wallet); // saved before any money moves, so the money can always come back
+  let sent = Boolean(earlier);
   const parts = [...(has < needs ? ['eth'] : []), ...(usdc > 0n ? ['usdc'] : [])];
   for (const [index, part] of parts.entries()) {
     step(`${index + 1} of ${parts.length}: send ${part === 'eth' ? 'test ETH for fees' : 'test USDC'} to your agent`);
-    const hash = part === 'eth' ? await signer.sendTransaction({ to: wallet.address, value: needs - has })
-      : await signer.sendTransaction({ to: getDeployment(chainId).usdc, data: transfer(wallet.address, usdc) });
+    const hash = await signer.sendTransaction(part === 'eth' ? { to: wallet.address, value: needs - has }
+      : { to: getDeployment(chainId).usdc, data: transfer(wallet.address, usdc) }).catch(async error => {
+      // Rejected before anything moved: forget this wallet, so another one can set up the agent.
+      if (!sent && /reject|denied/i.test(String(error?.message))) await store.delete(chainId);
+      throw error;
+    });
+    sent = true;
     await waitForSuccess(client, hash, 'Fund the agent');
   }
   await store.update(chainId, { on: true });

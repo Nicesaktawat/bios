@@ -141,6 +141,8 @@ export async function reserve(offer: Offer, account: string, step: (text: string
   return { wallet, commitment: `${event!.args.commitmentId}`, publicKey };
 }
 
+export const holdsPlace = async (offer: Offer, wallet: Address) => Boolean(offer.chain && await reads.activeCommitment(BigInt(offer.chain.id), wallet));
+
 export async function unreserve(payment: { wallet: string; commitment: string }) {
   const id = BigInt(payment.commitment);
   if ((await reads.commitment(id)).status !== 'Reserved') return;
