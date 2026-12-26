@@ -43,11 +43,21 @@ function openSummary(t: Terms, court: string) {
 const settlementSummary = (toMember: bigint, price: bigint) =>
   `${usdc(toMember)} comes back to your balance and ${usdc(price - toMember)} goes to the lab, minus its ${FEE_BPS / 100}% platform fee`;
 
+export type DisputeEvidence = {
+  agreementId: Hex; reason: DisputeReason; deliverBy: bigint; evidenceCommitment: Hex;
+  /** How many tests were ordered and how many the report contains. Counts only, never names. */
+  tests?: { ordered: number; delivered: number };
+};
+
 /** Public forever. Fixed fields only: no free text, service name or result can get in. */
-export function disputeEvidence(e: { agreementId: Hex; reason: DisputeReason; deliverBy: bigint; evidenceCommitment: Hex }): string {
+export function disputeEvidence(e: DisputeEvidence): string {
   if (!DISPUTE_REASONS.includes(e.reason)) throw new Error("Unknown dispute reason");
   for (const hex of [e.agreementId, e.evidenceCommitment]) {
     if (!/^0x[0-9a-f]{64}$/i.test(hex)) throw new Error("Expected a 32-byte hex value");
+  }
+  if (e.tests) {
+    const { ordered, delivered } = e.tests;
+    if (![ordered, delivered].every(Number.isSafeInteger) || delivered < 0 || ordered < 1 || delivered > ordered || ordered > 50) throw new Error("Invalid test counts");
   }
   return JSON.stringify({
     name: "Member dispute",
@@ -56,6 +66,7 @@ export function disputeEvidence(e: { agreementId: Hex; reason: DisputeReason; de
       `Reason code: ${e.reason}`,
       `Delivery deadline (unix): ${BigInt(e.deliverBy)}`,
       `Provider evidence commitment: ${e.evidenceCommitment}`,
+      ...(e.tests ? [`Tests ordered: ${e.tests.ordered}`, `Tests in the report, according to the member: ${e.tests.delivered}`] : []),
     ].join("\n"),
   });
 }
@@ -100,7 +111,7 @@ export function memberIntents(chainId: SupportedChainId) {
     refundExpired: (agreementId: Hex) =>
       escrow(encodeFunctionData({ abi: serviceEscrowAbi, functionName: "refundExpired", args: [agreementId] }), "Claim a full refund: the lab missed the delivery deadline"),
     /** `fee` comes from `readDisputeFee`. It must be exact and is not returned, even if the member wins. */
-    dispute: (evidence: Parameters<typeof disputeEvidence>[0], fee: bigint) =>
+    dispute: (evidence: DisputeEvidence, fee: bigint) =>
       escrow(
         encodeFunctionData({ abi: serviceEscrowAbi, functionName: "dispute", args: [evidence.agreementId, disputeEvidence(evidence)] }),
         `Open a public dispute in ${court}. Costs ${formatUnits(fee, 18)} test ETH, which is not returned`,

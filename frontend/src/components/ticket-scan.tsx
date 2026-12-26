@@ -23,7 +23,7 @@ async function readFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, det
   return jsQR(context.getImageData(0, 0, width, height).data, width, height)?.data ?? '';
 }
 
-export function TicketScan({ onScan, onClose }: { onScan: (id: string) => void | Promise<unknown>; onClose: () => void }) {
+export function TicketScan({ onScan, onClose }: { onScan: (id: string, url: string) => void | Promise<unknown>; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scanned = useRef(false);
@@ -54,7 +54,7 @@ export function TicketScan({ onScan, onClose }: { onScan: (id: string) => void |
             const id = value ? ticketIdFromScan(value) : null;
             if (id) {
               scanned.current = true;
-              onScanRef.current(id);
+              onScanRef.current(id, value);
               return;
             }
           } catch { /* Keep scanning through a dropped frame. */ }
@@ -74,11 +74,11 @@ export function TicketScan({ onScan, onClose }: { onScan: (id: string) => void |
     };
   }, []);
 
-  return <Modal title="Scan ticket" description="Point the camera at the member QR code." onClose={onClose}>
+  return <Modal title="Scan pass" description="Point the camera at the member QR code." onClose={onClose}>
     <div className="ticket-scan">
       <video ref={video} playsInline muted aria-label="Ticket camera" />
       <canvas ref={canvas} hidden />
-      {issue ? <p role="alert">{issue}</p> : <p>Hold the QR in view. The booking redeems as soon as it is read.</p>}
+      {issue ? <p role="alert">{issue}</p> : <p>Hold the QR in view. The signature and payment are checked as soon as it is read.</p>}
     </div>
   </Modal>;
 }

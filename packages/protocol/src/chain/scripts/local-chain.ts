@@ -1,4 +1,5 @@
 // `bun run chain:local`: Anvil plus contracts and test money on http://127.0.0.1:8545. Ctrl-C stops it.
+import { mkdirSync } from "node:fs";
 import { createWalletClient, http, parseUnits, publicActions } from "viem";
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
@@ -23,6 +24,7 @@ export async function startLocalChain(port = 8545) {
   const free = await fetch(rpcUrl).then(() => false, () => true);
   if (!free) throw new Error(`Port ${port} is already in use. Is another local chain running?`);
 
+  mkdirSync(new URL("../../../../../contracts/deployments", import.meta.url), { recursive: true }); // missing on a fresh clone
   const anvil = Bun.spawn(["anvil", "--port", String(port), "--silent"], { env, stdout: "ignore", stderr: "inherit" });
   try {
     const client = createWalletClient({ account: localAccounts.deployer, chain: foundry, transport: http(rpcUrl) }).extend(publicActions);

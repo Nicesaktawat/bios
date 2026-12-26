@@ -15,6 +15,10 @@ export type Memory = { id: string; role: 'user' | 'agent'; message: string; at: 
 export type Questionnaire = {
   id: 'profile'; goals: string; lastCheckup: string; sleep: string; movement: string; nutrition: string; constraints: string; budget: string; birthDate?: string;
 };
+/** Decrypts tickets and reports sent to this member. The private key cannot be exported from this browser. */
+export type KeyRecord = { id: 'tickets'; pair: CryptoKeyPair };
+/** Lab side: a report whose commitment may already be on chain, kept until the member has it. */
+export type Draft = { id: string; sealed: { text: string; salt: string } };
 export type Plan = { id: string; title: string; detail: string; at: number };
 
 class HealthStore extends Dexie {
@@ -25,6 +29,8 @@ class HealthStore extends Dexie {
   longevityPlans!: EntityTable<Plan, 'id'>;
   questionnaires!: EntityTable<Questionnaire, 'id'>;
   personalAgentMemory!: EntityTable<Memory, 'id'>;
+  keys!: EntityTable<KeyRecord, 'id'>;
+  labDrafts!: EntityTable<Draft, 'id'>;
 
   constructor(account: string) {
     super(`bios-health-${encodeURIComponent(account)}`);
@@ -37,6 +43,7 @@ class HealthStore extends Dexie {
       personalAgentMemory: 'id, at',
     });
     this.version(2).stores({ questionnaires: 'id' });
+    this.version(3).stores({ keys: 'id', labDrafts: 'id' });
   }
 }
 
@@ -69,15 +76,16 @@ export const sampleReadings = [
   { marker: 'LDL', value: 108, date: '2026-12-22' },
 ] as const;
 
-export async function importSample(db: HealthStore, key = 'sample-baseline') {
-  const delivered = key !== 'sample-baseline';
-  await saveReport(db, {
-    id: key, name: delivered ? 'Synthetic fulfillment report' : 'Synthetic metabolic baseline',
-    date: delivered ? new Date().toISOString().slice(0, 10) : '2026-12-22', source: 'Synthetic',
-  }, delivered ? [
-    reading('Glucose', 96, new Date().toISOString().slice(0, 10), key),
-    reading('HbA1c', 5.3, new Date().toISOString().slice(0, 10), key),
-  ] : sampleReadings.map(item => reading(item.marker, item.value, item.date, key)));
+export async function importSample(db: HealthStore) {
+  const id = 'sample-baseline';
+  await saveReport(db, { id, name: 'Synthetic metabolic baseline', date: '2026-12-22', source: 'Synthetic' },
+    sampleReadings.map(item => reading(item.marker, item.value, item.date, id)));
+}
+
+/** Saves a lab report that was already checked against its commitment on chain. */
+export async function importLabReport(db: HealthStore, id: string, report: { collectedAt: string; results: Array<{ item: string; value: number }> }) {
+  await saveReport(db, { id, name: 'Synthetic fulfillment report', date: report.collectedAt, source: 'Synthetic' },
+    report.results.map(result => reading(result.item, result.value, report.collectedAt, id)));
 }
 
 async function saveReport(db: HealthStore, report: Report, readings: Reading[]) {
@@ -104,13 +112,14 @@ export async function importCsv(db: HealthStore, file: File) {
 
 export async function clearPrivateData(db: HealthStore) {
   await db.transaction('rw', db.tables, async () => {
-    for (const table of db.tables) await table.clear();
+    // The decryption key stays, or tickets and reports already paid for could never be opened.
+    for (const table of db.tables) if (table.name !== 'keys') await table.clear();
   });
 }
 
 export async function exportPrivateData(db: HealthStore) {
   const records = await db.transaction('r', db.tables, async () => {
-    return Object.fromEntries(await Promise.all(db.tables.map(async table => [table.name, await table.toArray()])));
+    return Object.fromEntries(await Promise.all(db.tables.filter(table => table.name !== 'keys').map(async table => [table.name, await table.toArray()])));
   });
   const url = URL.createObjectURL(new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');

@@ -3,13 +3,21 @@ import type { Account } from './model';
 
 export const regions = ['Chiang Mai', 'Bangkok'] as const;
 export const windows = ['Weekday mornings', 'Weekend mornings'] as const;
-export const issueKinds = ['Price mismatch', 'Service incomplete', 'Booking mismatch'] as const;
+/** Each reason maps to one fixed public reason code in the escrow contract's dispute evidence. */
+export const issueKinds = ['Service incomplete', 'Wrong service', 'Late delivery', 'Not delivered'] as const;
 export const issueEvidence = ['Booking ticket', 'Receipt reference', 'Service checklist'] as const;
-export const service = { id: 'metabolic-baseline', title: 'Metabolic baseline panel', currency: 'THB' } as const;
+export const service = { id: 'metabolic-baseline', title: 'Metabolic baseline panel', currency: 'THB',
+  items: ['Glucose', 'HbA1c', 'LDL', 'HDL', 'Creatinine'] } as const;
 const id = z.string().min(1).max(120);
 const price = z.number().int().min(100).max(1000000);
 const quantity = z.number().int().min(1).max(100);
 const consent = z.literal(true);
+const wallet = z.string().regex(/^0x[0-9a-f]{40}$/i);
+const bytes32 = z.string().regex(/^0x[0-9a-f]{64}$/i);
+const chainId = z.string().regex(/^[1-9]\d{0,30}$/);
+/** Encrypted in the sender's browser for one member. This store cannot read it. */
+const sealed = z.string().regex(/^[\w-]+$/).max(6000);
+const publicKey = z.string().regex(/^[\w-]{87}$/);
 export const requestIdSchema = z.uuid();
 export const policySchema = z.object({
   standard: price, minimum: price, capacity: quantity, threshold: quantity,
@@ -21,12 +29,14 @@ export const networkCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('policy'), policy: policySchema }).strict(),
   z.object({ type: z.literal('join'), region: z.enum(regions), window: z.enum(windows), budget: price, consent, clinic: id.optional() }).strict(),
   z.object({ type: z.literal('withdraw'), campaign: id }).strict(),
-  z.object({ type: z.literal('approve'), offer: id, consent, shareResult: z.boolean() }).strict(),
-  z.object({ type: z.literal('confirm'), offer: id, demandIds: z.array(id).min(1).max(100), consent }).strict(),
-  z.object({ type: z.literal('deliver'), agreement: id }).strict(),
+  z.object({ type: z.literal('publish'), offer: id, chainOffer: chainId, wallet, consent }).strict(),
+  z.object({ type: z.literal('approve'), offer: id, consent, wallet, commitment: chainId, publicKey }).strict(),
+  z.object({ type: z.literal('confirm'), offer: id, consent,
+    tickets: z.array(z.object({ demand: id, agreementId: bytes32, sealed }).strict()).min(1).max(100) }).strict(),
+  z.object({ type: z.literal('deliver'), agreement: id, report: sealed }).strict(),
   z.object({ type: z.literal('complete'), agreement: id }).strict(),
   z.object({ type: z.literal('report'), agreement: id, reason: z.enum(issueKinds), evidence: z.enum(issueEvidence) }).strict(),
-  z.object({ type: z.literal('respond'), agreement: id, response: z.enum(['Confirm terms', 'Offer a new appointment', 'Acknowledge price mismatch']) }).strict(),
+  z.object({ type: z.literal('respond'), agreement: id, response: z.enum(['Confirm terms', 'Offer a new appointment', 'Acknowledge the problem']) }).strict(),
   z.object({ type: z.literal('resolve'), agreement: id }).strict(),
 ]);
 export type NetworkCommand = z.infer<typeof networkCommand>;
@@ -35,15 +45,19 @@ type Region = typeof regions[number];
 type Window = typeof windows[number];
 export type Receipt = { hash: string; chainId: number; registry: string; block: string };
 export type Agent = { id: string; owner: string; role: 'personal' | 'provider' | 'collective'; active: boolean; campaign?: string; registry?: Receipt };
-type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; shareResult?: boolean; clinic?: string };
+/** What the member's wallet reserved, as claimed by their browser. The lab's browser checks it on chain before signing. */
+export type Payment = { wallet: string; commitment: string; publicKey: string };
+type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; clinic?: string; payment?: Payment };
 export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; interested: number };
 export type Campaign = { id: string; agent: string; serviceId: typeof service.id; region: Region; window: Window; closesAt: number; rfq: boolean };
-export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number };
+export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number; chain?: { id: string; lab: string } };
 export type Issue = { reason: typeof issueKinds[number]; evidence: typeof issueEvidence[number]; openedAt: number; response?: string; resolvedAt?: number };
 export type Booking = {
   id: string; campaign: string; offer: string; member: string; provider: string; providerName: string;
   region: Region; window: Window; price: number; currency: 'THB'; cancellation: string;
-  appointmentAt: number; approvedAt: number; confirmedAt: number; shareResult: boolean;
+  appointmentAt: number; approvedAt: number; confirmedAt: number;
+  /** Links to the escrow. Payment status is always read from the chain. Missing on bookings made before escrow. */
+  escrow?: { agreementId: string; lab: string; wallet: string; publicKey: string; ticket: string };
   status: 'Booked' | 'Delivered' | 'Completed'; result?: string; issue?: Issue; registry?: Receipt;
 };
 type Message = { id: string; campaign: string; role: Agent['role']; type: 'RFQ' | 'Quote' | 'Counter' | 'Booking'; at: number; provider?: string; price?: number };
@@ -57,8 +71,8 @@ export type NetworkView = {
   policy: Policy | null;
   campaigns: Array<Campaign & {
     interested: number; committed: number; confirmed: number;
-    offered: Array<Offer & { committed: number; confirmed: number; queue: string[] }>;
-    mine?: { status: Demand['status']; offer?: string; budget: number; clinic?: string }; timeline: Array<Omit<Message, 'provider'>>;
+    offered: Array<Offer & { committed: number; confirmed: number; queue: Array<Payment & { id: string }> }>;
+    mine?: { status: Demand['status']; offer?: string; budget: number; clinic?: string; payment?: Payment }; timeline: Array<Omit<Message, 'provider'>>;
   }>;
   tickets: Array<Omit<Booking, 'member' | 'provider'>>;
   clinics: ClinicListing[];
@@ -223,14 +237,14 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
         const queue = demand.filter(item => accepting(item, offer, now));
         const result: NetworkView['campaigns'][number]['offered'][number] = {
           ...offer, committed: queue.length, confirmed: demand.filter(item => item.offer === offer.id && item.status === 'Confirmed').length,
-          queue: provider ? queue.map(item => item.id) : [],
+          queue: provider ? queue.flatMap(item => item.payment ? [{ id: item.id, ...item.payment }] : []) : [],
         };
         return result;
       }).sort((left, right) => left.price - right.price),
       timeline: (provider || mine ? state.messages.filter(item => item.campaign === campaign.id && (!provider || !item.provider || item.provider === actor.id)) : [])
         .map(({ provider: _provider, ...message }) => message),
     };
-    if (mine) entry.mine = { status: mine.status, budget: mine.budget, ...(mine.offer ? { offer: mine.offer } : {}), ...(mine.clinic ? { clinic: mine.clinic } : {}) };
+    if (mine) entry.mine = { status: mine.status, budget: mine.budget, ...(mine.offer ? { offer: mine.offer } : {}), ...(mine.clinic ? { clinic: mine.clinic } : {}), ...(mine.payment ? { payment: mine.payment } : {}) };
     campaigns.push(entry);
   }
   const tickets = state.tickets.filter(item => (provider ? item.provider : item.member) === actor.id)
@@ -305,8 +319,9 @@ function mutateNetwork(state: NetworkState, actor: Account, command: NetworkComm
     switch (command.type) {
       case 'deliver':
         check(provider && booking.status === 'Booked', 'Only the provider can mark this booking delivered.');
+        check(booking.escrow, 'This booking was made before escrow payments.');
         booking.status = 'Delivered';
-        if (booking.shareResult) booking.result = `demo-result-${request}`;
+        booking.result = command.report;
         return;
       case 'complete':
         check(!provider && booking.status === 'Delivered' && (!booking.issue || booking.issue.resolvedAt), 'The member can confirm delivery after any issue is resolved.');
@@ -341,30 +356,45 @@ function mutateNetwork(state: NetworkState, actor: Account, command: NetworkComm
       check(!provider && mine && mine.status !== 'Confirmed', 'A confirmed booking cannot be withdrawn here.');
       mine.status = 'Withdrawn';
       return;
+    case 'publish':
+      check(provider && offer?.provider === actor.id && offer.deadline > now, 'Review an active offer.');
+      check(!offer.chain, 'This offer is already published.');
+      offer.chain = { id: command.chainOffer, lab: command.wallet };
+      return;
     case 'approve':
       check(!provider && mine?.status === 'Interested' && offer && offer.deadline > now && command.consent, 'Review an active offer.');
+      check(offer.chain, 'The lab has not published this offer yet.');
       check(offer.price <= mine.budget, 'Offer exceeds your authorized budget.');
       check(eligible.filter(item => item.offer === offer.id && ['Committed', 'Confirmed'].includes(item.status)).length < offer.capacity, 'This offer is full.');
-      Object.assign(mine, { offer: offer.id, status: 'Committed', approvedAt: now, shareResult: command.shareResult });
+      check(!eligible.some(item => item.offer === offer.id && item.payment?.wallet.toLowerCase() === command.wallet.toLowerCase()), 'Another member already used this wallet for this offer.');
+      Object.assign(mine, { offer: offer.id, status: 'Committed', approvedAt: now,
+        payment: { wallet: command.wallet, commitment: command.commitment, publicKey: command.publicKey } });
       return;
     case 'confirm': {
       check(provider && offer?.provider === actor.id && offer.deadline > now && command.consent, 'Provider approval is required.');
+      const chain = offer.chain;
+      check(chain, 'Publish this offer first.');
       const policy = provisionedPolicy(state, actor);
       check(fits(policy, campaign) && offer.price >= policy.minimum && offer.price <= policy.standard, 'The offer conflicts with your current policy.');
       const queue = eligible.filter(item => accepting(item, offer, now));
       const booked = eligible.filter(item => item.offer === offer.id && item.status === 'Confirmed').length;
       check(queue.length > 0 && queue.length + booked >= Math.max(offer.threshold, policy.threshold), 'The booking threshold has not been reached.');
       check(queue.length <= available(state, actor.id) && queue.length + booked <= offer.capacity, 'There is insufficient capacity.');
-      check(new Set(command.demandIds).size === queue.length && queue.every(item => command.demandIds.includes(item.id)), 'Review the latest booking queue before confirming.');
+      const signed = new Map(command.tickets.map(item => [item.demand, item]));
+      check(command.tickets.length === queue.length && queue.every(item => signed.has(item.id) && item.payment), 'Review the latest booking queue before confirming.');
       for (const [index, item] of queue.entries()) {
         item.status = 'Confirmed';
+        const ticket = signed.get(item.id)!;
+        const { wallet, publicKey } = item.payment!;
         state.tickets.push({
           id: `${request}-${index}`, offer: offer.id, campaign: campaign.id, provider: actor.id, member: item.owner,
           providerName: actor.name, region: campaign.region, window: campaign.window, price: offer.price, currency: service.currency,
-          cancellation: 'Contact the lab before your appointment window to reschedule or cancel.',
-          appointmentAt: offer.appointmentAt, approvedAt: item.approvedAt!, confirmedAt: now, shareResult: item.shareResult === true, status: 'Booked',
+          cancellation: 'Full refund if you cancel at least 24 hours before the appointment and the lab has not started.',
+          appointmentAt: offer.appointmentAt, approvedAt: item.approvedAt!, confirmedAt: now, status: 'Booked',
+          escrow: { agreementId: ticket.agreementId, lab: chain.lab, wallet, publicKey, ticket: ticket.sealed },
         });
       }
+      offer.deadline = now; // the contract closed the group too, so nobody else can join it
       message('Booking', 'provider', actor.id, offer.price);
       return;
     }

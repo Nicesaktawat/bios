@@ -131,6 +131,8 @@ test("public dispute evidence cannot carry free text", () => {
   const hex = saltedCommitment(`0x${"11".repeat(32)}`, `0x${"22".repeat(32)}`);
   const ok = { agreementId: hex, reason: DISPUTE_REASONS[0], deliverBy: 1n, evidenceCommitment: hex };
   expect(Object.keys(JSON.parse(disputeEvidence(ok)))).toEqual(["name", "description"]);
+  expect(disputeEvidence({ ...ok, tests: { ordered: 5, delivered: 4 } })).toContain("Tests ordered: 5");
+  for (const tests of [{ ordered: 5, delivered: 6 }, { ordered: 5, delivered: "LDL 160" as never }]) expect(() => disputeEvidence({ ...ok, tests })).toThrow();
   expect(() => disputeEvidence({ ...ok, reason: "HbA1c was 7.1" as never })).toThrow();
   expect(() => disputeEvidence({ ...ok, agreementId: "glucose 130" as never })).toThrow();
   expect(() => disputeEvidence({ ...ok, deliverBy: "my report" as never })).toThrow();

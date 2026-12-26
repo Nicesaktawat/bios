@@ -1,6 +1,6 @@
 # BIOS
 
-BIOS coordinates preventive-care group bookings. Members pay their lab directly. The MVP covers one metabolic lab panel.
+BIOS coordinates preventive-care group bookings. Members pay through an escrow contract on a test network. The MVP covers one metabolic lab panel.
 
 ## Run
 
@@ -11,15 +11,16 @@ npm run dev
 
 Open [BIOS](http://127.0.0.1:3000). The frontend proxies its API to the backend on port 3001. Development defaults to an isolated SQLite demo with live event updates, three member profiles, three lab profiles, and a seeded campaign agent.
 
+Payments run on a chain, so members and the lab each need a browser wallet. **[docs/TESTING.md](docs/TESTING.md) is the step-by-step manual:** preparing wallets and test money, the normal booking, the dispute, and common problems.
+
 ## Demo
 
-1. Open **Health Vault** and import a demo report. The optional private profile stays in IndexedDB.
-2. Open two separate member browser sessions. Choose different accounts with **Switch workspace**.
-3. In both sessions, open **Campaigns**, connect the agent, and join the same lab campaign. Use the same location and availability. Joining sends the quote request automatically.
-4. In a third browser session, open **Quote requests** as a lab, connect the provider agent and save catalog rules. The agents exchange quotes and counteroffers automatically when qualifying demand reaches the group minimum.
-5. Each member approves the exact offer. The lab confirms the current group. Open **Bookings** to see the signed ticket and authenticated QR link.
-6. The lab marks the service delivered. A member who opted in can import the synthetic result, then confirm delivery.
-7. **Report issue** sends a limited evidence category to the lab. The lab can respond and the member can close the issue. Kleros arbitration is reserved for the team.
+1. Two members join the same campaign. The agents negotiate a group price.
+2. The lab publishes the price on chain. Each member reserves the money in their own treasury balance.
+3. The lab closes the group and signs one Booking Pass per member. Each member pays into escrow.
+4. The lab scans the pass, starts the service and sends an encrypted synthetic report.
+5. The member checks the report against the chain and confirms delivery. The escrow pays the lab, minus the 5% platform fee.
+6. If tests are missing, the member reports it, and can then open a Kleros dispute. On the local chain the court is simulated.
 
 ## Authenticated Convex mode
 
@@ -32,7 +33,7 @@ cd backend
 npx convex run coordination:provision '{"tokenIdentifier":"https://your-clerk-issuer.example|user_example","name":"Example lab","role":"provider"}'
 ```
 
-The shared coordination store contains scoped agent IDs, demand, campaign terms, messages, offers, tickets and limited fulfillment references. Matching uses the service, region and availability, with one active request per member per campaign. Negotiation uses the authenticated members’ budget caps and each connected provider’s location, availability, price limits, capacity, and minimum group size. Quoting is automatic. Members and providers approve bookings separately. The store is bounded for the prototype.
+The shared coordination store contains scoped agent IDs, demand, campaign terms, messages, offers, wallet addresses, and tickets and reports that are encrypted for one member. It holds no wallet keys and does not decide payment status: both browsers read that from the chain. Matching uses the service, region and availability, with one active request per member per campaign. Negotiation uses the authenticated members’ budget caps and each connected provider’s location, availability, price limits, capacity, and minimum group size. Quoting is automatic. Members and providers approve bookings separately. The store is bounded for the prototype.
 
 [Convex Next.js integration](https://docs.convex.dev/client/nextjs/app-router)
 
@@ -41,14 +42,14 @@ The shared coordination store contains scoped agent IDs, demand, campaign terms,
 Set secrets in `backend/.env.local` or the deployment secret store. See [.env.example](.env.example).
 
 - **OpenAI** — set `OPENAI_API_KEY` and optionally `OPENAI_MODEL`. Personal chat sends the message the member submits. Sharing a vault summary requires separate approval. Stored conversations and raw vault records are excluded from the automatic API context. The network review sends only permitted campaign aggregates and the lab’s own limits. Each role has a constrained action list and responses are validated. Agent advice never signs, books, or changes state. Without a key, network reviews use labeled deterministic output.
-- **Sepolia** — deploy [DemandRegistry.sol](backend/contracts/DemandRegistry.sol) to Sepolia with an authorized testnet wallet. Set `BIOS_ETH_RPC_URL`, `BIOS_REGISTRY_ADDRESS` and the same `BIOS_REGISTRY_COMMITMENT_SECRET` in both the Next.js backend and Convex environment. Generate the shared secret with `openssl rand -hex 32`. Use **Register on-chain** or **Record on-chain** to explicitly submit from a wallet. BIOS checks the network, receipt, confirmations, event and wallet authorization. Registration is optional for demo booking. No deployed contract or live receipt is supplied.
-- **Tickets** — set `BIOS_TICKET_SIGNING_KEY` to a server-controlled Ed25519 private key. For example, generate one with `openssl genpkey -algorithm ED25519` and store the PEM as a secret. Demo mode uses an ephemeral key when absent. Tickets include authenticated approval timestamps and an application signature. A third party must trust the operator’s pinned public key to establish issuer authenticity. The member QR opens the booking for a participant session. The clinic scans that QR, or opens the ticket link while signed in as the provider, to redeem the booking.
+- **Sepolia** — deploy [DemandRegistry.sol](backend/contracts/DemandRegistry.sol) to Sepolia with an authorized testnet wallet. Set `BIOS_ETH_RPC_URL`, `BIOS_REGISTRY_ADDRESS` and the same `BIOS_REGISTRY_COMMITMENT_SECRET` in both the Next.js backend and Convex environment. Generate the shared secret with `openssl rand -hex 32`. Use **Register on-chain** to submit from a wallet. This optional agent registry is separate from the escrow. BIOS checks the network, receipt, confirmations, event and wallet authorization. No deployed contract or live receipt is supplied.
+- **Escrow** — set `NEXT_PUBLIC_BIOS_CHAIN_ID` in `frontend/.env.local`: `421614` for Arbitrum Sepolia (default) or `31337` for the local chain. `NEXT_PUBLIC_BIOS_RPC_URL` is optional and visible to every visitor, so do not put a secret key in it. The lab's wallet signs each Booking Pass; no server key is involved.
 
 [OpenAI Structured Outputs](https://platform.openai.com/docs/guides/structured-outputs) · [Viem receipt API](https://viem.sh/docs/actions/public/getTransactionReceipt)
 
 ## Boundaries
 
-Health records, questionnaire answers, and agent chat stay in the current browser vault by default. IndexedDB is unencrypted. Export and deletion operate on the current account. Demo reports are synthetic. Real medical report delivery, funded transactions, and arbitration are outside this implementation.
+Health records, questionnaire answers, and agent chat stay in the current browser vault by default. IndexedDB is unencrypted. Export and deletion operate on the current account. Demo reports are synthetic. Real medical reports and real money are outside this implementation. Wallet addresses, the lab, amounts and times are public on the chain.
 
 ## Checks
 
@@ -60,7 +61,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Set `BIOS_BROWSER_CHANNEL=chrome` to use local Chrome. Tests start separate services and a temporary SQLite database.
+Set `BIOS_BROWSER_CHANNEL=chrome` to use local Chrome. Tests start separate services, a temporary SQLite database and a local chain on port 8545, so stop `bun run chain:local` first. They need Bun, Foundry and `OPENAI_API_KEY`.
 
 # Proactive Longevity Collective
 
@@ -74,6 +75,7 @@ Each member has a private personal agent. Members combine purchasing power witho
 
 - [docs/SPEC.md](docs/SPEC.md): frozen product spec and MVP scope (v1.0)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): backend design
+- [docs/TESTING.md](docs/TESTING.md): how to prepare wallets and test every step
 - [docs/BACKEND_SPLIT.md](docs/BACKEND_SPLIT.md): who builds what, for 2 or 3 devs
 - [CLAUDE.md](CLAUDE.md): working context for contributors and coding agents
 
@@ -83,7 +85,7 @@ Needs [Bun](https://bun.sh) and [Foundry](https://getfoundry.sh).
 
 ```bash
 bun install
-bun test                      # contracts, chain client and feed
+bun run test:chain            # contracts, chain client and feed
 bun run chain:local           # local chain with contracts and test money
 bun run chain:journey         # normal and disputed booking (second terminal)
 bun run chain:feed            # live events on http://localhost:8787/events/stream

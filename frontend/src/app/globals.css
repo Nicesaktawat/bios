@@ -443,3 +443,6 @@ input[type=checkbox] { accent-color: var(--accent); flex: 0 0 auto; width: 16px;
 @media (prefers-reduced-motion: reduce) {
   .agent-deal-icon { animation: none; }
 }
+.escrow-panel { display: grid; gap: 9px; padding-top: 11px; border-top: 1px solid var(--line); }
+.terms { display: grid; gap: 7px; padding-left: 18px; list-style: disc; font-size: .9em; }
+.public-evidence { padding: 10px; border-radius: 7px; background: rgb(0 0 0 / .25); font-size: .78em; white-space: pre-wrap; overflow-wrap: anywhere; }

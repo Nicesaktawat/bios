@@ -6,7 +6,7 @@
     "start": "bun src/main.ts"
   },
   "dependencies": {
-    "@plc/protocol": "workspace:*",
+    "@plc/protocol": "*",
     "hono": "^5.0.6"
   }
 }
