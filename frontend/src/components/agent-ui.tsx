@@ -6,7 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Bot } from 'lucide-react';
 import { parseUnits } from 'viem';
 import type { NetworkCommand, NetworkView, Talk } from '@bios/backend/network';
-import { agentStore, emptyAgent, fundAgent, nextTask, perform, waitingFor } from '@/lib/agent-wallet';
+import { agentStore, emptyAgent, fundAgent, nextTask, perform, retryDelay, waitingFor } from '@/lib/agent-wallet';
 import { balances, usdcText } from '@/lib/escrow';
 import { chainId, setAgentKey, walletError } from '@/lib/wallet';
 import { useWalletAction, WalletStep } from './escrow-ui';
@@ -23,6 +23,7 @@ export function AgentRunner({ data, provider, account, run }: Props) {
   const [tick, setTick] = useState(0);
   const working = useRef(false);
   const paid = useRef(new Set<string>());
+  const failures = useRef(0);
   const latest = useRef(run);
   useEffect(() => { latest.current = run; });
   useEffect(() => {
@@ -43,10 +44,12 @@ export function AgentRunner({ data, provider, account, run }: Props) {
         const command = await perform(task, wallet, account, () => undefined);
         if (command && !await latest.current(command, `Your agent: ${task.text.toLowerCase()} is done.`)) throw new Error('BIOS did not accept this step.');
         if (task.kind === 'pay') paid.current.add(task.booking.id);
+        failures.current = 0;
         again(1500);
       } catch (error) {
-        useAgentStatus.setState({ issue: `${walletError(error)} Trying again soon.` });
-        again(RETRY);
+        const delay = retryDelay(++failures.current);
+        useAgentStatus.setState({ issue: `${walletError(error)} Trying again in ${delay / 1000} seconds.` });
+        again(delay);
       } finally { useAgentStatus.setState({ now: '' }); }
     });
   }, [data, provider, account, wallet, tick]);

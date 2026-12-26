@@ -47,9 +47,13 @@ export function nextTask(data: NetworkView, provider: boolean, wallet: Pick<Agen
     }
   }
   if (provider) return;
-  const booking = data.tickets.find(item => item.status === 'Booked' && own(item.escrow?.wallet) && item.price <= wallet.limit && !paid.has(item.id));
+  // The limit was checked when this place was reserved. Lowering it later must not leave a reserved booking unpaid.
+  const booking = data.tickets.find(item => item.status === 'Booked' && own(item.escrow?.wallet) && !paid.has(item.id));
   return booking && { kind: 'pay', booking, text: `Paying ${booking.providerName} into escrow` };
 }
+
+/** Waits longer after each failure in a row, so a step that cannot succeed does not keep using up fees. */
+export const retryDelay = (failures: number) => Math.min(15_000 * 2 ** Math.max(0, failures - 1), 240_000);
 
 const usdc = (price: number) => `${price / 100_000} USDC`;
 

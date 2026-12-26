@@ -14,11 +14,13 @@ Regular checkups show how your health changes over time, but one person has no p
 
 1. **Ask.** Tell your Personal Agent what you need and the most you will pay, for example "book a checkup in Chiang Mai, up to 0.15 USDC". You approve the plan once.
 2. **Bargain.** Members who want the same place and time form a group. The group's agent and the lab's agent argue about the price in turns, and everyone in the group can read the conversation. Neither agent is told the other side's private limit.
-3. **Pay safely.** Your agent reserves the place and pays into escrow from its own small wallet. It can never spend more than you gave it, or more than your limit per booking.
+3. **Pay safely.** Your agent reserves the place and pays into escrow from its own small wallet. It can never spend more than you put in that wallet. The app also refuses to reserve a place above your limit.
 4. **Get tested.** The lab scans your signed Booking Pass, starts the service and sends an encrypted report that only you can open.
 5. **Settle.** The app compares the report with the order. If it is complete, you confirm and the lab is paid. If a test is missing, you can open a Kleros case and jurors decide who gets the money. Results go into the Health Vault in your browser.
 
-**What stays with people:** starting the service, confirming delivery and opening a dispute. You can also pause the agent or take its money back.
+**What the agents never do:** start the service, confirm delivery or open a dispute. You can also pause the agent or take back money that is not in a booking.
+
+**If nobody answers:** after the lab sends its evidence, the member has three days to confirm or open a dispute. After that, anyone can trigger the payment to the lab, so a silent member cannot block it. If the lab never delivers, the member can get a full refund after the deadline.
 
 **Why Kleros:** if the member released the money, a member could keep the report and refuse to pay. If the lab released it, a lab could deliver half and still be paid. If BIOS decided, both would have to trust us.
 
@@ -39,7 +41,7 @@ Regular checkups show how your health changes over time, but one person has no p
 | Kleros V2 disputes in its testnet court, decided by its jurors | On the local chain the court is simulated |
 | The agents' conversation comes from an OpenAI model. Code enforces both sides' limits | We set the group agent's discount targets for the demo. They are not market data |
 | Reports are encrypted, and a sealed fingerprint is on chain | The health data is synthetic, and our team plays the lab |
-| Each agent signs with its own wallet | Both bargaining agents run on our backend. The agent's key is stored unencrypted in the browser, so use test money only |
+| Each agent signs with its own wallet, and can spend only what is in it | The limit per booking is checked by the app, not by the contract. Both bargaining agents run on our backend. The agent's key is stored unencrypted in the browser, so use test money only |
 
 ## Run
 

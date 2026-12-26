@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { NetworkView } from '@bios/backend/network';
-import { nextTask, waitingFor } from '../src/lib/agent-wallet';
+import { nextTask, retryDelay, waitingFor } from '../src/lib/agent-wallet';
 import { disputeWarning } from '../src/lib/escrow';
 import { withFeeRoom } from '../src/lib/wallet';
 
@@ -28,7 +28,8 @@ test('the member agent pays once, and only bookings made with its own wallet', (
   expect(member(ticket())).toBe('pay');
   expect(member(ticket(), new Set(['t']))).toBeUndefined();
   expect(member(ticket({ escrow: { wallet: `0x${'1'.repeat(40)}` } }))).toBeUndefined();
-  expect(member(ticket({ price: 20001 }))).toBeUndefined();
+  // Reserved earlier under a higher limit: a later, lower limit must not strand it.
+  expect(nextTask(ticket(), false, { address, limit: 5000 }, new Set(), now)?.kind).toBe('pay');
 });
 
 test('the lab agent publishes, then confirms a full group that it published itself', () => {
@@ -67,4 +68,8 @@ test('a dispute about a complete report comes with a warning, not a ban', () => 
   expect(disputeWarning('incomplete', { ordered: 5, delivered: 4 })).toBeUndefined();
   expect(disputeWarning('late', { ordered: 5, delivered: 5 })).toBeUndefined();
   expect(disputeWarning('incomplete')).toBeUndefined();
+});
+
+test('repeated failures wait longer, up to four minutes', () => {
+  expect([1, 2, 3, 4, 5, 50].map(retryDelay)).toEqual([15_000, 30_000, 60_000, 120_000, 240_000, 240_000]);
 });
