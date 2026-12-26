@@ -6,6 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowRight, Check, Download, FlaskConical, LockKeyhole, Plus, Send, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { Snapshot } from '@bios/backend/model';
 import { clearPrivateData, exportPrivateData, importCsv, importSample, isCalendarDate, localAnswer, markerUnits, preferences, reading, vault, type Log, type Memory } from '@/lib/health';
+import { seedVault } from '@/lib/seed-vault';
 import { ageOn, biomeMarkerKeys, biomeMarkers } from '@/lib/biome-age';
 import { Trends } from './overview';
 import { budgetOf, formatDate, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
@@ -110,6 +111,7 @@ export function Health({ account, data }: { account: string; data?: Snapshot }) 
   const deal = data?.network.campaigns.find(item => item.closesAt > Date.now() && (item.mine?.status === 'Interested' || item.mine?.status === 'Committed'));
   const dealOffer = deal?.offered[0];
 
+  useEffect(() => { void seedVault(account); }, [account]);
   useEffect(() => {
     const openHash = () => {
       const id = window.location.hash.slice(1);
@@ -160,7 +162,7 @@ export function Health({ account, data }: { account: string; data?: Snapshot }) 
     </SectionTitle>
     <p className="health-vault-note"><LockKeyhole size={14} /> Records stay on this device.</p>
     <div className="health-vault-actions">
-      <button className="button primary" onClick={() => void localAction(() => importSample(db), 'Synthetic baseline is in your Health Vault.')}><FlaskConical size={16} /> Import synthetic lab data</button>
+      <button className="button primary" onClick={() => void localAction(() => importSample(account), 'Synthetic baseline is in your Health Vault.')}><FlaskConical size={16} /> Import synthetic lab data</button>
       <label className="button secondary upload-button"><Upload size={16} /> Upload CSV<input aria-label="Upload lab CSV" type="file" accept=".csv,text/csv" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';

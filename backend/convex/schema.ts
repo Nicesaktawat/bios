@@ -11,6 +11,9 @@ export default defineSchema({
     key: v.string(), name: v.string(), role: v.union(v.literal('member'), v.literal('provider')),
     opening: v.number(), connected: v.boolean(),
   }).index('by_key', ['key']),
+  labSessions: defineTable({
+    token: v.string(), username: v.string(), expires: v.number(),
+  }).index('by_token', ['token']),
   providers: providerTable(),
   services: providerTable(),
   pricingRules: providerTable(),

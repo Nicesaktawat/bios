@@ -33,11 +33,17 @@ async function authorizedView(request: NextRequest, demoAccount: string | null):
   const header = request.headers.get('authorization');
   const deployment = process.env.BIOS_CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
   if (!header?.startsWith('Bearer ') || !deployment) return null;
+  const token = header.slice(7);
   try {
     const convex = new ConvexHttpClient(deployment, { logger: false });
-    convex.setAuth(header.slice(7));
+    convex.setAuth(token);
     return await convex.query(current, {});
-  } catch { return null; }
+  } catch {
+    try {
+      const convex = new ConvexHttpClient(deployment, { logger: false });
+      return await convex.query(current, { labSession: token });
+    } catch { return null; }
+  }
 }
 
 const reviewLimit = new Map<string, number>();

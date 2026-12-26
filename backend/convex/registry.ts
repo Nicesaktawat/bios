@@ -8,12 +8,12 @@ import { registryConfiguration, registryPayload, verifyRegistry } from '../src/l
 import { current } from './client';
 
 export const confirm = action({
-  args: { proof: v.any() },
+  args: { proof: v.any(), labSession: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const configuration = registryConfiguration();
     const proof = registryProof.safeParse(args.proof);
     if (!configuration || !proof.success) throw new ConvexError('Testnet registry unavailable.');
-    const data = await ctx.runQuery(current, {});
+    const data = await ctx.runQuery(current, args.labSession ? { labSession: args.labSession } : {});
     if (!data?.network) throw new ConvexError('Network unavailable.');
     try {
       const payload = registryPayload(proof.data, data.network, configuration);

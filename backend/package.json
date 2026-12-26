@@ -7,7 +7,8 @@
     "./seed": "./src/lib/seed.ts",
     "./convex": "./convex/client.ts",
     "./network": "./src/lib/network.ts",
-    "./registry-model": "./src/lib/registry-model.ts"
+    "./registry-model": "./src/lib/registry-model.ts",
+    "./labs": "./src/lib/labs.ts"
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3001",

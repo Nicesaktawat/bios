@@ -19,7 +19,10 @@ export function RegistryControl(props: Props) {
 
 function ConnectedRegistry(props: Props) {
   const action = useAction(confirmRegistry);
-  return <Registration {...props} confirm={async proof => { await action({ proof }); }} />;
+  return <Registration {...props} confirm={async proof => {
+    const token = await props.getToken?.();
+    await action(token && !token.includes('.') ? { proof, labSession: token } : { proof });
+  }} />;
 }
 
 async function request(path: string, body?: unknown, getToken?: Props['getToken']) {

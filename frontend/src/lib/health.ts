@@ -76,10 +76,9 @@ export const sampleReadings = [
   { marker: 'LDL', value: 108, date: '2026-12-22' },
 ] as const;
 
-export async function importSample(db: HealthStore) {
-  const id = 'sample-baseline';
-  await saveReport(db, { id, name: 'Synthetic metabolic baseline', date: '2026-12-22', source: 'Synthetic' },
-    sampleReadings.map(item => reading(item.marker, item.value, item.date, id)));
+export async function importSample(account: string) {
+  const { seedVault } = await import('./seed-vault');
+  await seedVault(account);
 }
 
 /** Saves a lab report that was already checked against its commitment on chain. */

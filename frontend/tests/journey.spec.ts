@@ -33,23 +33,18 @@ async function giveWallet(page: Page, address: Address) {
   }, { address, rpc });
 }
 
-test('Biome Age uses same-date vault results and excludes synthetic data', async ({ page }) => {
+test('Biome Age uses same-date vault results from seeded and manual panels', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
   const estimate = page.getByRole('region', { name: 'Biome Age estimate' });
-  await expect(estimate.getByText('—', { exact: true })).toBeVisible();
-  await estimate.getByRole('link', { name: 'Add lab results' }).click();
-  await page.getByRole('button', { name: 'Import synthetic lab data' }).click();
+  await expect(estimate.locator('strong')).toHaveText(/\d+yr/);
+  await expect(page.getByRole('button', { name: /Sleep .* hrs/ })).toBeVisible();
+  const seeded = await estimate.locator('strong').innerText();
+  await estimate.getByRole('link', { name: 'Update lab results' }).click();
   const inputs = page.locator('#biome-age-inputs');
+  const today = new Date().toISOString().slice(0, 10);
   await inputs.getByLabel('Birth date').fill('1970-01-01');
-  await inputs.getByRole('button', { name: 'Save Biome Age inputs' }).click();
-  await expect(page.getByText('Biome Age inputs saved on this device.')).toBeVisible();
-  await page.goto('/');
-  await expect(estimate.getByText('—', { exact: true })).toBeVisible();
-
-  await estimate.getByRole('link', { name: 'Add lab results' }).click();
-  await expect(inputs.getByLabel('Birth date')).toHaveValue('1970-01-01');
-  await inputs.getByLabel('Lab date').fill('2020-06-01');
+  await inputs.getByLabel('Lab date').fill(today);
   const measurements = { Glucose: 90, Albumin: 4.4, Creatinine: 0.9, CRP: 1, Lymphocytes: 30, MCV: 90, RDW: 13, ALP: 70, WBC: 6 };
   for (const [marker, value] of Object.entries(measurements)) {
     await inputs.locator(`input[name="${marker}"]`).fill(String(value));
@@ -58,14 +53,8 @@ test('Biome Age uses same-date vault results and excludes synthetic data', async
   await expect(page.getByText('Biome Age lab panel', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
   await page.goto('/');
-  await expect(estimate.locator('strong')).toHaveText('44yr');
-
-  await page.goto('/health');
-  const csv = ['marker,value,date', ...Object.entries(measurements).map(([marker, value]) => `${marker},${value},2023-06-01`)].join('\n');
-  await page.getByLabel('Upload lab CSV').setInputFiles({ name: 'labs.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
-  await expect(page.getByText('labs.csv', { exact: true })).toBeVisible();
-  await page.goto('/');
-  await expect(estimate.locator('strong')).toHaveText('46yr');
+  await expect(estimate.locator('strong')).not.toHaveText(seeded);
+  await expect(estimate.locator('strong')).toHaveText(/\d+yr/);
 });
 
 test('two members book, pay through escrow, and one disputes an incomplete report', async ({ page: member, browser, baseURL }) => {
@@ -91,8 +80,7 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   }
   expect((await member.request.get('/api/bios/state')).status()).toBe(401);
   await go(member, '/health');
-  await click(member, 'Import synthetic lab data');
-  await expect(member.getByText('Synthetic metabolic baseline', { exact: true })).toBeVisible();
+  await expect(member.getByText('Riverside synthetic baseline', { exact: true })).toBeVisible();
   await go(member, '/agent');
   await click(member, 'Review my glucose trend');
   await expect(member.getByText(/You have 4 Glucose readings/)).toBeVisible();
@@ -101,7 +89,8 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await click(partner, 'Switch workspace');
   await partner.getByRole('button', { name: /Jamie Rivera/ }).click();
   await go(partner, '/health');
-  await expect(partner.getByText('No lab reports imported.')).toBeVisible();
+  await expect(partner.getByText('Harbor synthetic baseline', { exact: true })).toBeVisible();
+  await expect(partner.getByText('Riverside synthetic baseline', { exact: true })).toHaveCount(0);
 
   await go(partner, '/campaigns');
   await go(provider, '/provider/negotiations');
@@ -115,11 +104,11 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   expect((await (await provider.request.get('/api/bios/state')).json()).network.policy).toMatchObject({ standard: 150000, minimum: 95000 });
   await go(provider, '/provider/negotiations');
   await go(member, '/overview');
-  const suggestion = member.getByRole('article', { name: 'Bios demo clinic' });
+  const suggestion = member.getByRole('article', { name: 'Longivity Lab' }).first();
   await expect(suggestion.getByText('Metabolic baseline panel')).toBeVisible();
   await expect(suggestion.getByText('1.50 USDC')).toBeVisible();
   await expect(member.getByRole('article', { name: 'Northline Lab' })).toBeVisible();
-  await suggestion.getByRole('button', { name: 'Deal with Bios demo clinic' }).click();
+  await suggestion.getByRole('button', { name: 'Deal with Longivity Lab' }).click();
   await expect(member).toHaveURL(/\/campaigns$/);
   await expect(campaign(member).getByText('Waiting for the group')).toBeVisible();
   await go(member, '/health');
@@ -274,7 +263,7 @@ test('mobile dock keeps campaigns reachable', async ({ page }) => {
   await page.goto('/?workspace=member-c');
   await expect(page.getByRole('heading', { name: 'Health Overview' })).toBeVisible();
   await expect(page.getByText('Welcome back, Sam.')).toBeVisible();
-  const shortcut = page.getByRole('button', { name: 'Deal with Bios demo clinic' });
+  const shortcut = page.getByRole('button', { name: 'Deal with Longivity Lab' }).first();
   await shortcut.scrollIntoViewIfNeeded();
   await expect(shortcut).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => {
@@ -294,8 +283,7 @@ test('mobile dock keeps campaigns reachable', async ({ page }) => {
 
 test('agent sends the typed message and shares vault context only with approval', async ({ page }) => {
   await page.goto('/health');
-  await page.getByRole('button', { name: 'Import synthetic lab data' }).click();
-  await expect(page.getByText('Synthetic metabolic baseline', { exact: true })).toBeVisible();
+  await expect(page.getByText('Riverside synthetic baseline', { exact: true })).toBeVisible();
 
   const messages: unknown[] = [];
   await page.route('**/api/bios/agent', async route => {

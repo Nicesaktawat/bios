@@ -31,7 +31,7 @@ export function biomeAge(readings: Reading[], reports: Report[], birthDate: stri
   const days = new Map<string, Reading[]>();
   for (const item of readings) {
     if (!Object.hasOwn(biomeMarkers, item.marker) || !isCalendarDate(item.date) || item.date > today) continue;
-    if (item.reportId && !['CSV', 'Manual'].includes(reportSources.get(item.reportId) ?? '')) continue;
+    if (item.reportId && !['CSV', 'Manual', 'Synthetic'].includes(reportSources.get(item.reportId) ?? '')) continue;
     const day = days.get(item.date) ?? [];
     day.push(item);
     days.set(item.date, day);

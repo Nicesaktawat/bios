@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import schema from '../convex/schema';
-import { current, ensureMember, submitNetwork } from '../convex/client';
+import { current, ensureMember, loginLab, submitNetwork } from '../convex/client';
 import { negotiateDeal } from '../src/lib/deal';
 import { emptyNetwork, highestGroupPrice, networkCommand, networkView, pendingDeals, recordDeal, runNetwork, settleRuleDeals, type NetworkCommand } from '../src/lib/network';
 import { registryPayload } from '../src/lib/registry';
@@ -198,4 +198,15 @@ test('Convex enforces identity and campaign isolation', async () => {
   expect(pooled).toMatchObject({ interested: 2, rfq: true, offered: [] });
   expect((await other.query(current))!.network.campaigns.find(item => item.id === campaign.id)?.mine).toBeUndefined();
   expect((await a.query(current))!.network.tickets).toEqual([]);
+});
+
+test('Longivity Lab signs in with the hardcoded username and password', async () => {
+  const backend = convexTest(schema, modules);
+  await expect(backend.mutation(loginLab, { username: 'L001', password: 'wrong' })).rejects.toThrow('lab username');
+  const session = await backend.mutation(loginLab, { username: 'l001', password: '0001' });
+  expect(session).toMatchObject({ name: 'Longivity Lab', username: 'L001' });
+  const view = await backend.query(current, { labSession: session.token });
+  expect(view!.account).toMatchObject({ name: 'Longivity Lab', role: 'provider' });
+  await backend.mutation(submitNetwork, { command: { type: 'connect' }, requestId: crypto.randomUUID(), labSession: session.token });
+  expect((await backend.query(current, { labSession: session.token }))!.network.agent?.active).toBe(true);
 });

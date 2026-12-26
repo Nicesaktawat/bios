@@ -1,9 +1,12 @@
-import { internalMutation, internalQuery, mutation, query, type QueryCtx } from './_generated/server';
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { ConvexError, v } from 'convex/values';
 import type { Account } from '../src/lib/model';
+import { findLongivityLab, labAccountKey, longivityLabs } from '../src/lib/labs';
 import { networkCommand, networkView, pendingDeals as listDeals, recordDeal, requestIdSchema, runNetwork } from '../src/lib/network';
 import { readNetwork, writeNetwork } from './networkStore';
+
+const labSessionTtl = 7 * 24 * 60 * 60 * 1000;
 
 async function requireIdentity(ctx: QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
@@ -15,18 +18,68 @@ function findAccount(ctx: QueryCtx, key: string) {
   return ctx.db.query('users').withIndex('by_key', q => q.eq('key', key)).unique();
 }
 
-async function findActor(ctx: QueryCtx): Promise<Account | null> {
+async function findLabActor(ctx: QueryCtx, labSession: string): Promise<Account> {
+  const session = await ctx.db.query('labSessions').withIndex('by_token', q => q.eq('token', labSession)).unique();
+  if (!session || session.expires < Date.now()) throw new ConvexError('Sign in to continue.');
+  const user = await findAccount(ctx, labAccountKey(session.username));
+  if (!user || user.role !== 'provider') throw new ConvexError('Sign in to continue.');
+  return { id: user._id, name: user.name, role: user.role };
+}
+
+async function findActor(ctx: QueryCtx, labSession?: string): Promise<Account | null> {
+  if (labSession) return findLabActor(ctx, labSession);
   const identity = await requireIdentity(ctx);
   const user = await findAccount(ctx, identity.tokenIdentifier);
   return user ? { id: user._id, name: user.name, role: user.role } : null;
 }
 
+async function ensureLabAccount(ctx: MutationCtx, username: string, name: string) {
+  const key = labAccountKey(username);
+  const existing = await findAccount(ctx, key);
+  if (existing) {
+    if (existing.role !== 'provider' || existing.name !== name) await ctx.db.patch(existing._id, { name, role: 'provider' });
+    return existing._id;
+  }
+  const accountId = await ctx.db.insert('users', { key, name, role: 'provider', opening: 0, connected: false });
+  await ctx.db.insert('providers', { key: accountId, providerId: accountId, body: { name } });
+  return accountId;
+}
+
 export const current = query({
-  args: {},
-  handler: async ctx => {
-    const actor = await findActor(ctx);
+  args: { labSession: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await findActor(ctx, args.labSession);
     if (!actor) return null;
     return { account: actor, network: networkView(await readNetwork(ctx), actor, Date.now()) };
+  },
+});
+
+export const loginLab = mutation({
+  args: { username: v.string(), password: v.string() },
+  handler: async (ctx, args) => {
+    const lab = findLongivityLab(args.username, args.password);
+    if (!lab) throw new ConvexError('Check the lab username and password.');
+    await ensureLabAccount(ctx, lab.username, lab.name);
+    const token = crypto.randomUUID();
+    await ctx.db.insert('labSessions', { token, username: lab.username, expires: Date.now() + labSessionTtl });
+    return { token, name: lab.name, username: lab.username };
+  },
+});
+
+export const logoutLab = mutation({
+  args: { labSession: v.string() },
+  handler: async (ctx, args) => {
+    const session = await ctx.db.query('labSessions').withIndex('by_token', q => q.eq('token', args.labSession)).unique();
+    if (session) await ctx.db.delete(session._id);
+    return null;
+  },
+});
+
+export const seedLabs = internalMutation({
+  args: {},
+  handler: async ctx => {
+    for (const lab of longivityLabs) await ensureLabAccount(ctx, lab.username, lab.name);
+    return longivityLabs.map(lab => lab.username);
   },
 });
 
@@ -43,9 +96,9 @@ export const ensureMember = mutation({
 });
 
 export const submitNetwork = mutation({
-  args: { command: v.any(), requestId: v.string() },
+  args: { command: v.any(), requestId: v.string(), labSession: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const actor = await findActor(ctx);
+    const actor = await findActor(ctx, args.labSession);
     if (!actor) throw new ConvexError('Finish setting up your BIOS account.');
     const command = networkCommand.safeParse(args.command);
     if (!command.success || !requestIdSchema.safeParse(args.requestId).success) throw new ConvexError('Invalid network command.');
