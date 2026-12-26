@@ -8,11 +8,11 @@
     "deployBlock": 1
   },
   "421614": {
-    "escrow": "0x7b7aBc5d946bc4496d6E6e9A20cA7A917eAdfd61",
+    "escrow": "0x987cB4ABac023BEEA724a58ca8CcB2fbcFF9751A",
     "kleros": "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
-    "platform": "0xa6d91F584F49F98B0c85877d2FB38d18F683c75B",
-    "treasury": "0xc14828927E3DDcb1022689ae6E083d60d5f184A7",
+    "platform": "0x4f539C2b8D89F872fd679546ED1B574d8aE6D6CE",
+    "treasury": "0xAae0d6A34c8ce9dc99f853C491187c7d43D02eE5",
     "usdc": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
-    "deployBlock": 341122809
+    "deployBlock": 341217142
   }
 }
