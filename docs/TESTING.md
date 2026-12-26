@@ -18,7 +18,7 @@ You need Node 22.13 or newer, [Bun](https://bun.sh) and [Foundry](https://getfou
 npm ci
 ```
 
-Create `backend/.env.local`. The agents need an OpenAI key to agree on a price. Without it, a campaign stays at "Dealing".
+Create `backend/.env.local`. With an OpenAI key the agents negotiate the price. Without it, fixed rules set the price and the screen says so.
 
 ```
 BIOS_DEMO_MODE=true
@@ -153,7 +153,9 @@ Always do this after restarting the local chain, because old bookings point to c
 | "Another member already used this wallet" | Two members share one account. Use a different one |
 | "This was encrypted for another browser" | Open BIOS in the profile that approved the offer |
 | "The offer on chain does not match" | The app and the database use different chains, or the local chain was restarted. Do step 6 |
-| Stuck at "Dealing" | Check `OPENAI_API_KEY`, then restart `npm run dev` |
+| "Set by fixed rules" | OpenAI did not answer. Check `OPENAI_API_KEY`, then restart `npm run dev` |
+| "No group discount yet" | No lab can go at least 5% below its list price for this group. Raise the budgets, or lower the lab's minimum in Service Catalog |
+| "Your wallet is busy" | Open MetaMask and finish the request that is waiting there |
 | "Demo mode is disabled" | Set `BIOS_DEMO_MODE=true` in `backend/.env.local` |
 | Wallet nonce or pending error, local chain | Clear activity tab data in MetaMask |
 | You rejected a popup | Click the same button again. It continues and does not pay twice |
@@ -162,7 +164,7 @@ Money reserved for a group that failed, or never paid into escrow in time, comes
 
 ## Automated tests
 
-No MetaMask needed. The browser test starts its own local chain, so stop `bun run chain:local` first. It uses the OpenAI key from step 1.
+No MetaMask needed. The browser test starts its own local chain, so stop `bun run chain:local` first. It uses the OpenAI key from step 1 if there is one.
 
 ```bash
 npm test

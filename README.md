@@ -41,7 +41,7 @@ The shared coordination store contains scoped agent IDs, demand, campaign terms,
 
 Set secrets in `backend/.env.local` or the deployment secret store. See [.env.example](.env.example).
 
-- **OpenAI** — set `OPENAI_API_KEY` and optionally `OPENAI_MODEL`. Personal chat sends the message the member submits. Sharing a vault summary requires separate approval. Stored conversations and raw vault records are excluded from the automatic API context. The network review sends only permitted campaign aggregates and the lab’s own limits. Each role has a constrained action list and responses are validated. Agent advice never signs, books, or changes state. Without a key, network reviews use labeled deterministic output.
+- **OpenAI** — set `OPENAI_API_KEY` and optionally `OPENAI_MODEL`. Personal chat sends the message the member submits. Sharing a vault summary requires separate approval. Stored conversations and raw vault records are excluded from the automatic API context. The network review sends only permitted campaign aggregates and the lab’s own limits. Each role has a constrained action list and responses are validated. Agent advice never signs, books, or changes state. Without a key, network reviews use labeled deterministic output. A group price is always at least 5% below the list price; code enforces this. If OpenAI is unavailable, fixed rules set the price and the screen says so.
 - **Sepolia** — deploy [DemandRegistry.sol](backend/contracts/DemandRegistry.sol) to Sepolia with an authorized testnet wallet. Set `BIOS_ETH_RPC_URL`, `BIOS_REGISTRY_ADDRESS` and the same `BIOS_REGISTRY_COMMITMENT_SECRET` in both the Next.js backend and Convex environment. Generate the shared secret with `openssl rand -hex 32`. Use **Register on-chain** to submit from a wallet. This optional agent registry is separate from the escrow. BIOS checks the network, receipt, confirmations, event and wallet authorization. No deployed contract or live receipt is supplied.
 - **Escrow** — set `NEXT_PUBLIC_BIOS_CHAIN_ID` in `frontend/.env.local`: `421614` for Arbitrum Sepolia (default) or `31337` for the local chain. `NEXT_PUBLIC_BIOS_RPC_URL` is optional and visible to every visitor, so do not put a secret key in it. The lab's wallet signs each Booking Pass; no server key is involved.
 
@@ -61,7 +61,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Set `BIOS_BROWSER_CHANNEL=chrome` to use local Chrome. Tests start separate services, a temporary SQLite database and a local chain on port 8545, so stop `bun run chain:local` first. They need Bun, Foundry and `OPENAI_API_KEY`.
+Set `BIOS_BROWSER_CHANNEL=chrome` to use local Chrome. Tests start separate services, a temporary SQLite database and a local chain on port 8545, so stop `bun run chain:local` first. They need Bun and Foundry. `OPENAI_API_KEY` is optional.
 
 # Proactive Longevity Collective
 

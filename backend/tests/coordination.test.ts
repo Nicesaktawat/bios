@@ -1,9 +1,10 @@
 import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import schema from '../convex/schema';
 import { current, ensureMember, submitNetwork } from '../convex/client';
-import { emptyNetwork, networkCommand, networkView, runNetwork, settleRuleDeals, type NetworkCommand } from '../src/lib/network';
+import { negotiateDeal } from '../src/lib/deal';
+import { emptyNetwork, highestGroupPrice, networkCommand, networkView, pendingDeals, recordDeal, runNetwork, settleRuleDeals, type NetworkCommand } from '../src/lib/network';
 import { registryPayload } from '../src/lib/registry';
 import type { Account } from '../src/lib/model';
 
@@ -18,6 +19,67 @@ const payment = (digit: string, commitment: string) => ({ wallet: walletOf(digit
 const ticketFor = (demand: string, digit: string) => ({ demand, agreementId: `0x${digit.repeat(64)}`, sealed: 'c2VhbGVk' });
 const modules = import.meta.glob('../convex/**/*.{ts,js}');
 const provision = makeFunctionReference<'mutation'>('coordination:provision');
+
+/** Two members with the full list price as their budget, and one lab. */
+function group(minimum: number) {
+  const state = emptyNetwork();
+  const now = Date.now();
+  const invoke = (actor: Account, command: NetworkCommand) => runNetwork(state, actor, command, crypto.randomUUID(), now);
+  const [a, b, lab] = profiles;
+  for (const actor of [a, b, lab]) invoke(actor, { type: 'connect' });
+  invoke(lab, { type: 'policy', policy: { ...policy, minimum, windows: [...policy.windows] } });
+  invoke(a, join);
+  invoke(b, join);
+  return { state, now, invoke, a, b, lab };
+}
+
+describe('Group price', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  const reply = (priceBaht: number) => Response.json({ choices: [{ message: { content: JSON.stringify({ priceBaht }) } }] });
+
+  test('is always below the list price, whatever the agents answer', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test');
+    for (const [answer, price] of [[1500, 142500], [9999, 142500], [1200, 120000], [1, 90000]]) {
+      vi.stubGlobal('fetch', async () => reply(answer));
+      const { state, now } = group(90000);
+      recordDeal(state, await negotiateDeal(pendingDeals(state, now)[0]), now);
+      expect(state.offers[0]).toMatchObject({ price, standard: 150000 });
+      expect(state.offers[0].rules).toBeUndefined();
+    }
+  });
+
+  test('falls back to fixed rules without a key or when OpenAI fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failures = [async () => new Response('', { status: 429 }), async () => { throw new Error('offline'); }, async () => reply(-5)];
+    for (const failure of [undefined, ...failures]) {
+      vi.stubEnv('OPENAI_API_KEY', failure ? 'test' : '');
+      vi.stubEnv('BIOS_LLM_KEY', '');
+      vi.stubGlobal('fetch', failure ?? (() => { throw new Error('must not be called'); }));
+      const { state, now } = group(90000);
+      recordDeal(state, await negotiateDeal(pendingDeals(state, now)[0]), now);
+      expect(state.offers[0]).toMatchObject({ price: 120000, rules: true });
+    }
+  });
+
+  test('is not offered by a lab that cannot give a discount', () => {
+    const limit = highestGroupPrice(policy.standard);
+    const { state, now, a } = group(limit + 1);
+    settleRuleDeals(state, now);
+    expect(state.offers).toEqual([]);
+    expect(networkView(state, a, now).campaigns[0]).toMatchObject({ interested: 2, dealing: false });
+    const other = group(limit);
+    expect(networkView(other.state, other.a, now).campaigns[0].dealing).toBe(true);
+  });
+
+  test('replaces an old offer at the list price', () => {
+    const { state, now, invoke, a } = group(90000);
+    settleRuleDeals(state, now);
+    state.offers[0].price = policy.standard;
+    invoke(a, { type: 'connect' });
+    settleRuleDeals(state, now);
+    expect(state.offers.map(offer => [offer.price, offer.deadline > now])).toEqual([[150000, false], [120000, true]]);
+  });
+});
 
 describe('Collective network', () => {
   test('deduplicates members, keeps incompatible requests separate and validates group approval', () => {

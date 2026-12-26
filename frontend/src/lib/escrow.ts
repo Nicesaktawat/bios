@@ -259,7 +259,14 @@ export async function openReport(booking: Booking, account: string) {
 
 // --------------------------------------------------------------------- balance
 
-export const balances = (wallet: Address) => reads.balances(wallet);
+/** `wallet` is still in the member's own wallet. `available` and `reserved` were deposited into BIOS. */
+export async function balances(address: Address) {
+  const [deposited, wallet] = await Promise.all([
+    reads.balances(address),
+    client.readContract({ address: getDeployment(chainId).usdc, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
+  ]);
+  return { ...deposited, wallet };
+}
 
 export async function withdrawAll() {
   const signer = await connect();

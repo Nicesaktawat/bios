@@ -11,7 +11,7 @@ import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsd
 import { walletError } from '@/lib/wallet';
 import { Empty, Modal, money, SectionTitle, useUI } from './ui';
 import { RegistryControl } from './registry';
-import { CampaignFlow } from './campaign-flow';
+import { CampaignFlow, MemberSteps } from './campaign-flow';
 import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
@@ -127,9 +127,10 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
   return <article className="panel content-panel campaign-card">
     <div className="record-heading"><h2>{service.title}</h2></div>
     <p className="campaign-meta"><span><MapPin size={14} />{campaign.region}</span><span>{campaign.interested + campaign.committed + campaign.confirmed} in the pool</span></p>
-    <CampaignFlow campaign={campaign} offers={visibleOffers} review={visibleOffers.length > 0 && <div className="flow-offers">
+    <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} review={visibleOffers.length > 0 && <div className="flow-offers">
       {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
     </div>} />
+    {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} />}
     {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final && <button className="button secondary" disabled={busy || working} onClick={() => void start(async () => {
       if (reserved) await unreserve(reserved);
       return run({ type: 'withdraw', campaign: campaign.id }, 'Request withdrawn.');
@@ -271,7 +272,7 @@ export function ProviderHome(props: Props) {
     <SectionTitle title="Provider workspace" />
     <AgentStatus {...props} />
     <section className="panel content-panel" aria-label="Agent negotiation progress">
-      <CampaignFlow campaign={campaign} offers={campaign?.offered ?? []} />
+      <CampaignFlow provider campaign={campaign} offers={campaign?.offered ?? []} />
       <p className="muted">{interested} in the interest pool{offer ? ` · ${thb(offer.price)} quoted` : ''}</p>
     </section>
     <div className="two-col">

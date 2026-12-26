@@ -43,3 +43,9 @@
   .deal-stage[data-state="ready"] .deal-price,
   .deal-stage[data-state="ready"] .flow-offers { animation: none; }
 }
+.member-steps { display: grid; gap: 10px; width: min(100%, 420px); margin: 6px auto 0; }
+.member-steps ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 14px; }
+.member-steps li { counter-increment: step; display: flex; gap: 10px; color: var(--muted); }
+.member-steps li::before { content: counter(step); flex: 0 0 20px; text-align: center; }
+.member-steps li[data-state="done"]::before { content: "✓"; color: var(--accent-light); }
+.member-steps li[data-state="current"] { color: var(--accent-light); font-weight: 680; }

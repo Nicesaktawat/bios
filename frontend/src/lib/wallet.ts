@@ -39,6 +39,10 @@ export async function send(signer: Signer, intent: TxIntent) {
 export function walletError(error: unknown) {
   const { shortMessage, message = 'The wallet request failed.' } = (error ?? {}) as { shortMessage?: string; message?: string };
   if (/reject|denied/i.test(message)) return 'You rejected the wallet request. Nothing was sent.';
+  // -32002: the wallet is locked, or already shows another request.
+  for (let cause = error; cause; cause = (cause as { cause?: unknown }).cause) {
+    if ((cause as { code?: unknown }).code === -32002) return 'Your wallet is busy. Open MetaMask, finish the request that is waiting there, then try again.';
+  }
   const reason = message.match(/Error: (\w+)\(/)?.[1];
   return (reason ? `The contract refused this: ${reason}` : shortMessage ?? message).split('\n')[0]!.slice(0, 200);
 }
