@@ -59,7 +59,8 @@ export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: 
   return <section className="member-steps" aria-label="Your next step">
     <p><b>{next}</b></p>
     <ol>{steps.map((label, index) => <li key={label} data-state={index < current ? 'done' : index === current ? 'current' : 'later'} aria-current={index === current ? 'step' : undefined}>
-      {label}{index < current && <span className="sr-only"> (done)</span>}
+      <span>{label}</span>{index < current && <span className="sr-only"> (done)</span>}
     </li>)}</ol>
+    <small className="member-steps-now">Step {current + 1} of {steps.length} · {steps[current]}</small>
   </section>;
 }
