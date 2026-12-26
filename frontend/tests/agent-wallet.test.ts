@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NetworkView } from '@bios/backend/network';
 import { nextTask, retryDelay, waitingFor } from '../src/lib/agent-wallet';
-import { disputeWarning } from '../src/lib/escrow';
+import { bookingProgress, disputeWarning } from '../src/lib/escrow';
 import { withFeeRoom } from '../src/lib/wallet';
 
 const address = '0xAbababababababababababababababababababab' as const;
@@ -72,4 +72,12 @@ test('a dispute about a complete report comes with a warning, not a ban', () => 
 
 test('repeated failures wait longer, up to four minutes', () => {
   expect([1, 2, 3, 4, 5, 50].map(retryDelay)).toEqual([15_000, 30_000, 60_000, 120_000, 240_000, 240_000]);
+});
+
+test('the chat says where the money is after a refund or a dispute', () => {
+  const text = (status: Parameters<typeof bookingProgress>[0]) => bookingProgress(status, '0.13 USDC', 'Lab', 'Mon');
+  expect(text('Funded')).toBe('0.13 USDC is in escrow. Show your pass at Lab, Mon.');
+  expect(text('Refunded')).not.toContain('escrow');
+  expect(text('Disputed')).toContain('until the jurors decide');
+  expect(text('Settled')).toContain('received the payment');
 });

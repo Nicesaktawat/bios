@@ -5,6 +5,7 @@ import { ArrowRight, CircleAlert, X } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
+import type { NetworkView } from '@bios/backend/network';
 
 /** Prices are stored as whole numbers, 100,000 to one USDC. */
 export const PRICE_UNITS = 100_000;
@@ -50,3 +51,7 @@ export function Empty({ title, detail, href, action }: { title: string; detail: 
 export function SectionTitle({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
   return <div className="page-intro"><div><h1>{title}</h1>{detail && <p>{detail}</p>}</div>{children}</div>;
 }
+
+/** False when no lab works at this place and time, so waiting for more members cannot help. */
+export const hasLab = (data: Pick<NetworkView, 'clinics'>, at: { region: string; window: string }) =>
+  data.clinics.some(clinic => clinic.region === at.region && (clinic.windows as readonly string[]).includes(at.window));

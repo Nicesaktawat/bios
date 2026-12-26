@@ -300,6 +300,7 @@ function mutateNetwork(state: NetworkState, actor: Account, command: NetworkComm
   if (command.type === 'policy') {
     check(provider, 'Provider access required.');
     check(command.policy.minimum <= command.policy.standard && command.policy.threshold <= command.policy.capacity, 'Check pricing and capacity.');
+    check(command.policy.minimum <= highestGroupPrice(command.policy.standard), 'Set the minimum at least 5% below the list price. Otherwise no group price is possible.');
     const index = state.policies.findIndex(item => item.id === actor.id);
     const next = { id: actor.id, name: actor.name, ...command.policy };
     if (index < 0) state.policies.push(next);

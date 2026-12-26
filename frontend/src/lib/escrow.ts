@@ -36,6 +36,21 @@ export const disputeReason: Record<typeof issueKinds[number], DisputeReason> = {
   'Service incomplete': 'incomplete', 'Wrong service': 'wrong_service', 'Late delivery': 'late', 'Not delivered': 'not_delivered',
 };
 
+/** Where the money of one booking is, in a sentence for the chat. `None` means it is signed but not paid. */
+export function bookingProgress(status: Agreement['status'], price: string, lab: string, when: string) {
+  const text: Record<Agreement['status'], string> = {
+    None: `${lab} signed your booking. Payment into escrow is next.`,
+    Funded: `${price} is in escrow. Show your pass at ${lab}, ${when}.`,
+    InProgress: `${lab} has started the service. ${price} stays in escrow until it delivers.`,
+    EvidenceSubmitted: `${lab} sent its report. ${price} is still in escrow.`,
+    Disputed: `Your dispute is open. ${price} stays locked until the jurors decide.`,
+    Settled: `Finished. ${lab} received the payment.`,
+    Refunded: `Refunded. ${price} is back in your BIOS balance.`,
+    SplitSettlement: `Closed. The ${price} was split between you and ${lab}.`,
+  };
+  return text[status];
+}
+
 /** Jurors can see these counts too. A member may still open the case, but should know the risk first. */
 export function disputeWarning(reason: DisputeReason, tests?: { ordered: number; delivered: number }) {
   if (!tests || tests.delivered < tests.ordered || (reason !== 'incomplete' && reason !== 'not_delivered')) return;

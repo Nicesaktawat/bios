@@ -9,7 +9,7 @@ import { defaultPolicy, issueEvidence, issueKinds, regions, service, windows, ty
 import { vault } from '@/lib/health';
 import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsdc, unreserve, usdcText } from '@/lib/escrow';
 import { walletError } from '@/lib/wallet';
-import { budgetOf, Empty, MAX_PRICE, Modal, money, PRICE_UNITS, SectionTitle, toPrice, useUI } from './ui';
+import { budgetOf, Empty, hasLab, MAX_PRICE, Modal, money, PRICE_UNITS, SectionTitle, toPrice, useUI } from './ui';
 import { RegistryControl } from './registry';
 import { CampaignFlow, MemberSteps } from './campaign-flow';
 import { AgentTalk, AgentWalletPanel } from './agent-ui';
@@ -130,7 +130,7 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
   return <article className="panel content-panel campaign-card">
     <div className="record-heading"><h2>{service.title}</h2></div>
     <p className="campaign-meta"><span><MapPin size={14} />{campaign.region}</span><span>{campaign.interested + campaign.committed + campaign.confirmed} in the pool</span></p>
-    <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} review={visibleOffers.length > 0 && <div className="flow-offers">
+    <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} noLab={!provider && !hasLab(data, campaign)} review={visibleOffers.length > 0 && <div className="flow-offers">
       {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
     </div>} onCancel={!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final ? () => void start(async () => {
       if (reserved) await unreserve(reserved);
@@ -263,7 +263,7 @@ export function Bookings({ issuesOnly = false, fulfillment = false, only, ...pro
       {fulfillment && props.provider && <button className="button primary" type="button" onClick={() => setScan(true)}><ScanLine size={16} /> Scan pass</button>}
     </SectionTitle>
     {items.length ? <div className="two-col">{items.map(booking => <BookingCard key={booking.id} booking={booking} pass={passes[booking.id]} {...props} />)}</div> :
-      <Empty title={issuesOnly ? 'No open issues' : 'No bookings yet'} detail={issuesOnly ? 'Reports appear here.' : fulfillment ? 'Scan a member’s pass to start a booking.' : 'Confirmed offers become bookings.'} />}
+      <Empty title={only ? 'Pass not found' : issuesOnly ? 'No open issues' : 'No bookings yet'} detail={only ? 'This account has no booking for this pass. Check the link, or open it with the account of the lab that signed it.' : issuesOnly ? 'Reports appear here.' : fulfillment ? 'Scan a member’s pass to start a booking.' : 'Confirmed offers become bookings.'} />}
     {scan && <TicketScan onScan={check} onClose={() => setScan(false)} />}
   </>;
 }

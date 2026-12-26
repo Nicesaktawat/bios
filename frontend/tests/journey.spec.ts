@@ -219,7 +219,7 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await go(member, '/health');
   await expect(member.getByText('Synthetic fulfillment report')).toBeVisible();
   await go(partner, '/ticket/' + id);
-  await expect(partner.getByText('No bookings yet', { exact: true })).toBeVisible();
+  await expect(partner.getByText('Pass not found', { exact: true })).toBeVisible();
 
   // Disputed booking: one test is missing. They talk first, then the member goes to the (simulated) court.
   await payAndStart(partner);

@@ -6,13 +6,13 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { regions, service, windows, type NetworkView } from '@bios/backend/network';
 import type { BookingPlan } from '@bios/backend/agent-plan';
 import { agentStore, fundAgent } from '@/lib/agent-wallet';
-import { balances, toUsdc } from '@/lib/escrow';
+import { balances, bookingProgress, toUsdc } from '@/lib/escrow';
 import { vault } from '@/lib/health';
 import { chainId } from '@/lib/wallet';
 import { AgentTalk, useAgentStatus } from './agent-ui';
 import { PassDialog, useAgreement, useWalletAction, WalletStep } from './escrow-ui';
 import type { RunNetwork } from './network';
-import { budgetOf, MAX_PRICE, money, toPrice } from './ui';
+import { budgetOf, hasLab, MAX_PRICE, money, toPrice } from './ui';
 
 type Campaign = NetworkView['campaigns'][number];
 type Booking = NetworkView['tickets'][number];
@@ -54,8 +54,9 @@ export function PlanCard({ plan, data, account, run, onClose }: { plan: BookingP
       <label>Most I may pay (USDC)<input name="budget" type="number" required min="0.01" max={MAX_PRICE} step="0.01" defaultValue={plan.budgetUsdc ?? budgetOf(profile.budget)} /></label>
       <small className="muted">After you approve, I join a group, let the agents bargain, reserve the place and pay into escrow without asking again. The lab gets the money only after its report. Test money only.</small>
       {joined && <p role="status">You already have a request for this place and time. Its progress is below.</p>}
+      {!joined && !hasLab(data, { region, window }) && <p role="status">No lab serves this place and time yet. Choose another one.</p>}
       <WalletStep step={step} />
-      <div className="actions"><button className="button primary" disabled={working || joined}>Approve, handle it for me</button>
+      <div className="actions"><button className="button primary" disabled={working || joined || !hasLab(data, { region, window })}>Approve, handle it for me</button>
         <button type="button" className="button secondary" disabled={working} onClick={onClose}>Not now</button></div>
     </form>
   </article>;
@@ -65,11 +66,12 @@ function BookingLine({ booking, account }: { booking: Booking; account: string }
   const { agreement } = useAgreement(booking);
   const [open, setOpen] = useState(false);
   if (agreement === undefined) return null;
-  const paid = agreement !== null;
+  const status = agreement?.status ?? 'None';
   return <>
-    <p>{paid ? `${money(booking.price)} is in escrow. Show your pass at ${booking.providerName}, ${when(booking.appointmentAt)}.` : `${booking.providerName} signed your booking. Payment into escrow is next.`}</p>
-    {booking.status === 'Delivered' ? <p>Your report is here. <Link className="inline-link" href="/agreements">Check it, then confirm delivery</Link></p>
-      : paid && <button type="button" className="button primary" onClick={() => setOpen(true)}>Show my QR pass</button>}
+    <p>{bookingProgress(status, money(booking.price), booking.providerName, when(booking.appointmentAt))}</p>
+    {status === 'EvidenceSubmitted' && booking.status === 'Delivered' && <p><Link className="inline-link" href="/agreements">Check it, then confirm delivery or report an issue</Link></p>}
+    {status === 'Disputed' && <p><Link className="inline-link" href="/disputes">See the case</Link></p>}
+    {status === 'Funded' && <button type="button" className="button primary" onClick={() => setOpen(true)}>Show my QR pass</button>}
     {open && <PassDialog booking={booking} account={account} when={when(booking.appointmentAt)} onClose={() => setOpen(false)} />}
   </>;
 }
@@ -86,7 +88,7 @@ export function DealProgress({ data, account }: { data: NetworkView; account: st
   const missing = offer ? offer.threshold - offer.committed - offer.confirmed : 0;
   return <article className="message agent-message deal-progress" aria-label="Request progress"><b>Personal Agent</b>
     <p>You are in the {campaign.region} group, {campaign.window.toLowerCase()}, up to {money(mine.budget)}. {campaign.interested + campaign.committed + campaign.confirmed} in the group.</p>
-    {!offer && <p>{campaign.dealing ? 'The two agents are bargaining now…' : 'Waiting for more members or a lab that can offer a group price.'}</p>}
+    {!offer && <p>{campaign.dealing ? 'The two agents are bargaining now…' : hasLab(data, campaign) ? 'Waiting for more members or a lab that can offer a group price.' : 'No lab serves this place and time yet. Cancel it in Campaigns and choose another one.'}</p>}
     {offer && <p>The agents agreed on {money(offer.price)}. The list price is {money(offer.standard)}.</p>}
     {offer?.talk && <details><summary>See how they bargained</summary><AgentTalk talk={offer.talk} lab={offer.providerName} /></details>}
     {offer && mine.status === 'Interested' && <p>{offer.price > mine.budget ? 'This is above your limit, so nothing was reserved.' : offer.chain ? 'Reserving your place is next.' : `Waiting for ${offer.providerName} to publish the price.`}</p>}

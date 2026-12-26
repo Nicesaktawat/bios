@@ -27,7 +27,8 @@ function group(minimum: number) {
   const invoke = (actor: Account, command: NetworkCommand) => runNetwork(state, actor, command, crypto.randomUUID(), now);
   const [a, b, lab] = profiles;
   for (const actor of [a, b, lab]) invoke(actor, { type: 'connect' });
-  invoke(lab, { type: 'policy', policy: { ...policy, minimum, windows: [...policy.windows] } });
+  invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows] } });
+  state.policies.find(item => item.id === lab.id)!.minimum = minimum; // rules saved before the form refused a high minimum
   invoke(a, join);
   invoke(b, join);
   return { state, now, invoke, a, b, lab };
@@ -127,6 +128,7 @@ describe('Collective network', () => {
     expect(state.tickets).toEqual([]);
     expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], capacity: 1 } })).toThrow('capacity');
     expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], minimum: 160000 } })).toThrow('pricing');
+    expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], minimum: 149000 } })).toThrow('5% below');
     const id = state.offers[0].id;
     const approve = (digit: string, commitment: string) => ({ type: 'approve', offer: id, consent: true, ...payment(digit, commitment) }) as const;
     const publish = { type: 'publish', offer: id, chainOffer: '7', wallet: walletOf('f'), consent: true } as const;

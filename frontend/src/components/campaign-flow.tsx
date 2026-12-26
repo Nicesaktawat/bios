@@ -33,8 +33,8 @@ function dealTrail(campaign: Campaign | undefined, offer: Offer | undefined) {
   }));
 }
 
-export function CampaignFlow({ campaign, offers = [], review, provider = false, onCancel, cancelDisabled = false }: {
-  campaign?: Campaign; offers?: Offer[]; review?: ReactNode; provider?: boolean; onCancel?: () => void; cancelDisabled?: boolean;
+export function CampaignFlow({ campaign, offers = [], review, provider = false, onCancel, cancelDisabled = false, noLab = false }: {
+  campaign?: Campaign; offers?: Offer[]; review?: ReactNode; provider?: boolean; onCancel?: () => void; cancelDisabled?: boolean; noLab?: boolean;
 }) {
   const offer = currentOffer(campaign, offers);
   const status = dealStatus(campaign, offer, provider);
@@ -50,7 +50,7 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false, 
       </ol> : dealing ? <p className="deal-trail">Negotiating</p> : null}
     </div>
     <p className="deal-status" role="status">{status}</p>
-    {status === 'No group discount yet' && <p className="muted">No lab can offer this group a lower price yet. More members or a higher budget can help.</p>}
+    {status === 'No group discount yet' && <p className="muted">{noLab ? 'No lab serves this place and time yet. Cancel and choose another one.' : 'No lab can offer this group a lower price yet. More members or a higher budget can help.'}</p>}
     {offer && <p className="deal-price">{money(offer.price)}</p>}
     {offer && saved > 0 && <p className="muted">List price <s>{money(offer.standard)}</s> · {saved}% less</p>}
     {offer && <small className="muted">Testnet demo price</small>}
