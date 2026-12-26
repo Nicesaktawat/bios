@@ -2,6 +2,7 @@
 //   bun packages/protocol/src/chain/scripts/testnet.ts wallets    create throwaway demo wallets (once)
 //   bun packages/protocol/src/chain/scripts/testnet.ts normal     run the normal journey
 //   bun packages/protocol/src/chain/scripts/testnet.ts disputed   open one real Kleros dispute
+import { writeFileSync } from "node:fs";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { TESTNET_CHAIN_ID } from "../index.ts";
@@ -15,7 +16,8 @@ if (command === "wallets") {
   if (await keysFile.exists()) throw new Error(".env.testnet already exists. Its wallets may hold funds, so it is not replaced.");
   const names = ["LAB_KEY", "MEMBER_1_KEY", "MEMBER_2_KEY", "MEMBER_3_KEY", "MEMBER_4_KEY", "MEMBER_5_KEY"];
   const keys = names.map(() => generatePrivateKey());
-  await Bun.write(keysFile, "# Throwaway testnet keys. Never send real money here.\n" + names.map((n, i) => `${n}=${keys[i]}\n`).join(""), { mode: 0o600 });
+  // Bun.write ignores the mode and would leave the keys readable by other users.
+  writeFileSync(new URL(".env.testnet", root), "# Throwaway testnet keys. Never send real money here.\n" + names.map((n, i) => `${n}=${keys[i]}\n`).join(""), { mode: 0o600 });
   const [lab, ...members] = keys.map((k) => privateKeyToAccount(k).address);
   await Bun.write(new URL("contracts/deployments/testnet-wallets.json", root), JSON.stringify({ lab, members }, null, 2) + "\n");
   console.log("Keys saved to .env.testnet (not in git). Addresses:", { lab, members });

@@ -48,6 +48,7 @@ contract Deploy is Script {
         treasury.setEscrow(address(escrow));
         vm.stopBroadcast();
 
+        vm.createDir("deployments", true); // not in git, so a fresh clone does not have it
         string memory o = "d";
         vm.serializeAddress(o, "usdc", usdc);
         vm.serializeAddress(o, "kleros", arbitrator);
