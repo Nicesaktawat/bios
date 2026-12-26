@@ -1,13 +1,24 @@
 node_modules/
 .next/
 .next-preview/
-.env*
+.next-e2e/
+dist/
+.env
+.env.*
 !.env.example
 *.tsbuildinfo
 next-env.d.ts
 .data/
+data/
+*.sqlite*
 playwright-report/
 test-results/
 .DS_Store
+*.log
 .convex/
-.next-e2e/
+# foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/deployments/
+.env.testnet

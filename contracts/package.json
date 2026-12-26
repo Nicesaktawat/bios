@@ -1,0 +1,15 @@
+{
+  "name": "@plc/contracts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "PATH=\"$HOME/.foundry/bin:$PATH\" forge build",
+    "test": "PATH=\"$HOME/.foundry/bin:$PATH\" forge test --no-match-path 'test/fork/*'",
+    "test:fork": "PATH=\"$HOME/.foundry/bin:$PATH\" forge test --match-path 'test/fork/*'",
+    "abi": "bun run build && bun script/export-abi.ts"
+  },
+  "devDependencies": {
+    "@openzeppelin/contracts": "^5.6.1",
+    "forge-std": "github:foundry-rs/forge-std#v1.18.0"
+  }
+}

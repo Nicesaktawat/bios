@@ -1,0 +1,12 @@
+{
+  "name": "@plc/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./chain": "./src/chain/index.ts"
+  },
+  "dependencies": {
+    "viem": "^2.58.15"
+  }
+}

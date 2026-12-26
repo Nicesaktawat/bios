@@ -1,1 +1,41 @@
-{"name":"bios","version":"0.1.0","private":true,"workspaces":["frontend","backend"],"engines":{"node":">=22.13"},"scripts":{"dev":"concurrently -k -n backend,frontend 'npm run dev -w @bios/backend' 'npm run dev -w @bios/frontend'","build":"npm run build -w @bios/backend && npm run build -w @bios/frontend","test":"vitest run","test:e2e":"playwright test"},"devDependencies":{"concurrently":"^9","vitest":"^4","@playwright/test":"^1"}}
+{
+  "name": "bios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend",
+    "contracts",
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n backend,frontend 'npm run dev -w @bios/backend' 'npm run dev -w @bios/frontend'",
+    "build": "npm run build -w @bios/backend && npm run build -w @bios/frontend",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:chain": "bun test",
+    "typecheck": "tsc --noEmit",
+    "contracts:build": "bun run --cwd contracts build",
+    "contracts:test": "bun run --cwd contracts test",
+    "contracts:abi": "bun run --cwd contracts abi",
+    "contracts:test:fork": "bun run --cwd contracts test:fork",
+    "chain:local": "bun packages/protocol/src/chain/scripts/local-chain.ts",
+    "chain:journey": "bun packages/protocol/src/chain/scripts/journey.ts",
+    "chain:testnet": "bun packages/protocol/src/chain/scripts/testnet.ts",
+    "pass:demo": "bun packages/trust/demo/main.ts",
+    "pass:preview": "bun packages/trust/preview.ts",
+    "chain:feed": "bun run --cwd apps/chain-feed start"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1",
+    "@types/bun": "^1.5.0",
+    "concurrently": "^9",
+    "typescript": "^7.1.2",
+    "vitest": "^4"
+  }
+}

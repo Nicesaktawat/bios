@@ -1,0 +1,28 @@
+{
+  "dependencies": {
+    "contracts/**": [
+      "contracts/forge.test.ts",
+      "packages/protocol/src/chain/chain.test.ts"
+    ],
+    "packages/protocol/**": [
+      "packages/protocol/src/chain/terms.test.ts",
+      "contracts/forge.test.ts",
+      "packages/protocol/src/chain/chain.test.ts"
+    ],
+    "package.json": [
+      "contracts/forge.test.ts"
+    ],
+    "bun.lock": [
+      "contracts/forge.test.ts"
+    ],
+    "bunfig.toml": [
+      "contracts/forge.test.ts"
+    ],
+    "tsconfig.json": [
+      "packages/protocol/src/chain/terms.test.ts"
+    ],
+    "apps/chain-feed/**": [
+      "apps/chain-feed/src/feed.test.ts"
+    ]
+  }
+}
