@@ -1,0 +1,21 @@
+{
+  "name": "proactive-longevity-collective",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "contracts",
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "contracts:build": "bun run --cwd contracts build",
+    "contracts:test": "bun run --cwd contracts test",
+    "contracts:abi": "bun run --cwd contracts abi"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

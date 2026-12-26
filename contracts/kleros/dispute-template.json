@@ -1,0 +1,17 @@
+{
+  "title": "Service agreement dispute",
+  "description": "A member paid for a service through an escrow. The provider says it was delivered as agreed. The member disputes this. Decide only whether the provider fulfilled the agreement, using the deadlines and evidence commitment in the evidence. Do not request, publish or judge any health information. Testnet demo with synthetic data.",
+  "question": "How should the escrowed payment be divided?",
+  "answers": [
+    { "id": "0x1", "title": "Refund the member", "description": "The provider did not deliver the agreed service. The full amount returns to the member." },
+    { "id": "0x2", "title": "Pay the provider", "description": "The provider delivered the agreed service. The full amount goes to the provider." },
+    { "id": "0x3", "title": "Split equally", "description": "The service was only partly delivered. Each side receives half." }
+  ],
+  "policyURI": "/ipfs/QmYoUzD34KVAP5VX1iXyMmGhVKgR1LgxfpemhakqxFScW5",
+  "category": "Service agreement",
+  "lang": "en_US",
+  "specification": "KIP88",
+  "arbitratorChainID": "421614",
+  "arbitratorAddress": "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
+  "version": "1.0"
+}
