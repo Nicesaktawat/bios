@@ -152,8 +152,8 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await expect(nextStep(member)).toContainText('Your turn: press Review');
   const balance = member.getByRole('region', { name: 'Your balance' });
   await click(member, 'Show balance');
-  await expect(balance).toContainText('In your wallet: 100 test USDC');
-  await expect(balance).toContainText('In BIOS: 0 test USDC free · 0 test USDC reserved');
+  await expect(balance).toContainText('100 test USDC in your wallet');
+  await expect(balance).not.toContainText(/held|ready to withdraw/);
 
   // The member deposits, refuses the reservation, then tries again. Only one deposit may happen.
   await click(member, 'Review');
@@ -161,10 +161,19 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await click(member, 'Reserve and approve');
   await expect(member.getByText('You rejected the wallet request. Nothing was sent.')).toBeVisible();
   expect(await availableOf(accounts.member)).toBeGreaterThan(0n);
+  await member.keyboard.press('Escape');
+  await click(member, 'Refresh');
+  const usdc = (units: bigint) => `${Number(units) / 1e6} test USDC`;
+  const held = await availableOf(accounts.member);
+  await expect(balance).toContainText(`${usdc(start.member - held)} in your wallet${usdc(held)} ready to withdraw`);
+  await expect(balance.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+  await click(member, 'Review');
   await click(member, 'Reserve and approve');
   await expect(campaign(member).getByText('1 of 2 reserved')).toBeVisible();
   await expect(campaign(member).getByText('Your place is reserved')).toBeVisible();
   await expect(nextStep(member)).toContainText('Waiting for 1 more member to reserve.');
+  await expect(balance).toContainText(`${usdc(start.member - held)} in your wallet${usdc(held)} held for your booking`); // without pressing Refresh
+  await expect(balance).not.toContainText('ready to withdraw');
   await expect(provider.getByRole('button', { name: 'Review bookings' })).toHaveCount(0);
   await click(partner, 'Review');
   await click(partner, 'Reserve and approve');

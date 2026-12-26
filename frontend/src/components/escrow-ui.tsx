@@ -200,18 +200,24 @@ export function PassDialog({ booking, account, when, onClose }: { booking: Booki
   </Modal>;
 }
 
-export function BalancePanel() {
+/** `refresh` is any text that changes when the member's money may have moved. */
+export function BalancePanel({ refresh }: { refresh: string }) {
   const { step, start, working } = useWalletAction();
   const [wallet, setWallet] = useState<Address>();
   const [amounts, setAmounts] = useState<Awaited<ReturnType<typeof balances>>>();
   const load = async (address: Address) => { setAmounts(await balances(address)); setWallet(address); };
   const after = (action: () => Promise<unknown>, success: string) => void start(async () => { await action(); await load(wallet!); }, success);
+  useEffect(() => {
+    let active = true;
+    if (wallet) void balances(wallet).then(value => { if (active) setAmounts(value); }).catch(() => undefined); // The Refresh button still works.
+    return () => { active = false; };
+  }, [refresh, wallet]);
   return <section className="panel network-agent" aria-label="Your balance">
     <span className="rail-icon"><Wallet size={17} /></span>
     <div><b>Your balance</b>{amounts ? <>
-      <small>In your wallet: {usdcText(amounts.wallet)}</small>
-      <small>In BIOS: {usdcText(amounts.available)} free · {usdcText(amounts.reserved)} reserved</small>
-      {amounts.available + amounts.reserved === 0n && <small>Money moves from your wallet into BIOS when you reserve a place.</small>}
+      <small>{usdcText(amounts.wallet)} in your wallet</small>
+      {amounts.reserved > 0n && <small>{usdcText(amounts.reserved)} held for your booking</small>}
+      {amounts.available > 0n && <small>{usdcText(amounts.available)} ready to withdraw</small>}
     </> : <small>Test money, kept separate from other members</small>}<WalletStep step={step} /></div>
     <div className="actions">
       <button className="button secondary" disabled={working} onClick={() => void start(async () => load((await connect()).account.address))}>{amounts ? 'Refresh' : 'Show balance'}</button>
