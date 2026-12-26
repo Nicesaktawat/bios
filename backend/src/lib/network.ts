@@ -1,0 +1,372 @@
+import { z } from 'zod';
+import type { Account } from './model';
+
+export const regions = ['Chiang Mai', 'Bangkok'] as const;
+export const windows = ['Weekday mornings', 'Weekend mornings'] as const;
+export const issueKinds = ['Price mismatch', 'Service incomplete', 'Booking mismatch'] as const;
+export const issueEvidence = ['Booking ticket', 'Receipt reference', 'Service checklist'] as const;
+export const service = { id: 'metabolic-baseline', title: 'Metabolic baseline panel', currency: 'THB' } as const;
+const id = z.string().min(1).max(120);
+const price = z.number().int().min(100).max(1000000);
+const quantity = z.number().int().min(1).max(100);
+const consent = z.literal(true);
+export const requestIdSchema = z.uuid();
+export const policySchema = z.object({
+  standard: price, minimum: price, capacity: quantity, threshold: quantity,
+  region: z.enum(regions), windows: z.array(z.enum(windows)).min(1).max(2),
+}).strict();
+
+export const networkCommand = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('connect') }).strict(),
+  z.object({ type: z.literal('policy'), policy: policySchema }).strict(),
+  z.object({ type: z.literal('join'), region: z.enum(regions), window: z.enum(windows), budget: price, consent, clinic: id.optional() }).strict(),
+  z.object({ type: z.literal('withdraw'), campaign: id }).strict(),
+  z.object({ type: z.literal('approve'), offer: id, consent, shareResult: z.boolean() }).strict(),
+  z.object({ type: z.literal('confirm'), offer: id, demandIds: z.array(id).min(1).max(100), consent }).strict(),
+  z.object({ type: z.literal('deliver'), agreement: id }).strict(),
+  z.object({ type: z.literal('complete'), agreement: id }).strict(),
+  z.object({ type: z.literal('report'), agreement: id, reason: z.enum(issueKinds), evidence: z.enum(issueEvidence) }).strict(),
+  z.object({ type: z.literal('respond'), agreement: id, response: z.enum(['Confirm terms', 'Offer a new appointment', 'Acknowledge price mismatch']) }).strict(),
+  z.object({ type: z.literal('resolve'), agreement: id }).strict(),
+]);
+export type NetworkCommand = z.infer<typeof networkCommand>;
+export type Policy = z.infer<typeof policySchema>;
+type Region = typeof regions[number];
+type Window = typeof windows[number];
+export type Receipt = { hash: string; chainId: number; registry: string; block: string };
+export type Agent = { id: string; owner: string; role: 'personal' | 'provider' | 'collective'; active: boolean; campaign?: string; registry?: Receipt };
+type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; shareResult?: boolean; clinic?: string };
+export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; interested: number };
+export type Campaign = { id: string; agent: string; serviceId: typeof service.id; region: Region; window: Window; closesAt: number; rfq: boolean };
+export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number };
+export type Issue = { reason: typeof issueKinds[number]; evidence: typeof issueEvidence[number]; openedAt: number; response?: string; resolvedAt?: number };
+export type Booking = {
+  id: string; campaign: string; offer: string; member: string; provider: string; providerName: string;
+  region: Region; window: Window; price: number; currency: 'THB'; cancellation: string;
+  appointmentAt: number; approvedAt: number; confirmedAt: number; shareResult: boolean;
+  status: 'Booked' | 'Delivered' | 'Completed'; result?: string; issue?: Issue; registry?: Receipt;
+};
+type Message = { id: string; campaign: string; role: Agent['role']; type: 'RFQ' | 'Quote' | 'Counter' | 'Booking'; at: number; provider?: string; price?: number };
+type RequestRecord = { id: string; owner: string; payload: string };
+export type NetworkState = {
+  agents: Agent[]; policies: Array<Policy & { id: string; name?: string }>; campaigns: Campaign[]; demands: Demand[]; offers: Offer[];
+  tickets: Booking[]; messages: Message[]; requests: RequestRecord[];
+};
+export type NetworkView = {
+  agent: Omit<Agent, 'owner'> | null;
+  policy: Policy | null;
+  campaigns: Array<Campaign & {
+    interested: number; committed: number; confirmed: number;
+    offered: Array<Offer & { committed: number; confirmed: number; queue: string[] }>;
+    mine?: { status: Demand['status']; offer?: string; budget: number; clinic?: string }; timeline: Array<Omit<Message, 'provider'>>;
+  }>;
+  tickets: Array<Omit<Booking, 'member' | 'provider'>>;
+  clinics: ClinicListing[];
+  pending: number;
+};
+
+const DAY = 86400000;
+export const defaultPolicy: Policy = { standard: 150000, minimum: 100000, capacity: 20, threshold: 2, region: 'Chiang Mai', windows: [...windows] };
+export const emptyNetwork = (): NetworkState => ({ agents: [], policies: [], campaigns: [], demands: [], offers: [], tickets: [], messages: [], requests: [] });
+const activeDemand = (demand: Demand, now: number) => demand.status === 'Confirmed' || (demand.status !== 'Withdrawn' && demand.expiresAt > now);
+const accepting = (demand: Demand, offer: Offer, now: number) => activeDemand(demand, now) && demand.offer === offer.id && demand.status === 'Committed';
+
+function check(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+function counts(state: NetworkState, campaign: string, now: number) {
+  return state.demands.filter(item => item.campaign === campaign && activeDemand(item, now));
+}
+
+function available(state: NetworkState, provider: string) {
+  const limit = state.policies.find(item => item.id === provider)?.capacity ?? 0;
+  return limit - state.tickets.filter(item => item.provider === provider && item.status !== 'Completed').length;
+}
+
+function provisionedPolicy(state: NetworkState, actor: Account) {
+  const { id: _id, name: _name, ...policy } = state.policies.find(item => item.id === actor.id) ?? { id: actor.id, ...defaultPolicy };
+  return policy;
+}
+
+function appointmentWindow(window: Window, deadline: number) {
+  const date = new Date(deadline + DAY + 7 * 3600000);
+  date.setUTCHours(1, 0, 0, 0); // 08:00 in Thailand
+  while ((date.getUTCDay() === 0 || date.getUTCDay() === 6) !== (window === 'Weekend mornings')) {
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
+  return date.getTime();
+}
+
+function fits(policy: Policy, campaign: Campaign) {
+  return campaign.serviceId === service.id && campaign.region === policy.region && policy.windows.includes(campaign.window);
+}
+
+export type DealBrief = {
+  campaign: string; provider: string; providerName: string; standard: number; minimum: number;
+  capacity: number; threshold: number; groupSize: number; budgetCeiling: number; round: number;
+};
+export type DealResult = { campaign: string; provider: string; initial: number; counter: number; final: number };
+
+function negotiationContext(state: NetworkState, now: number) {
+  const activeProviders = new Set(state.agents.filter(agent => agent.active && agent.role === 'provider').map(agent => agent.owner));
+  const activeCollectives = new Set(state.agents.filter(agent => agent.active && agent.role === 'collective').map(agent => agent.id));
+  return { activeProviders, activeCollectives };
+}
+
+export function openNegotiations(state: NetworkState, now: number) {
+  const { activeProviders, activeCollectives } = negotiationContext(state, now);
+  for (const campaign of state.campaigns) {
+    if (campaign.closesAt <= now || !activeCollectives.has(campaign.agent)) continue;
+    const eligible = counts(state, campaign.id, now);
+    const budgets = eligible.filter(item => item.status === 'Interested').map(item => item.budget).sort((a, b) => b - a);
+    if (!budgets.length) continue;
+    if (!campaign.rfq) {
+      campaign.rfq = true;
+      state.messages.push({ id: `${campaign.id}/rfq`, campaign: campaign.id, role: 'collective', type: 'RFQ', at: now });
+    }
+    for (const policy of state.policies) {
+      if (!activeProviders.has(policy.id)) continue;
+      const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
+      const active = previous.filter(offer => offer.deadline > now).at(-1);
+      if (!active) continue;
+      const capacity = available(state, policy.id);
+      const matches = fits(policy, campaign) && capacity >= policy.threshold;
+      const honored = eligible.some(item => item.offer === active.id && ['Committed', 'Confirmed'].includes(item.status));
+      const valid = matches && active.price >= policy.minimum && active.price <= policy.standard &&
+        active.capacity <= capacity && active.threshold === policy.threshold;
+      if (!honored && !valid) active.deadline = now;
+    }
+  }
+}
+
+export function pendingDeals(state: NetworkState, now: number): DealBrief[] {
+  const { activeProviders, activeCollectives } = negotiationContext(state, now);
+  const deals: DealBrief[] = [];
+  for (const campaign of state.campaigns) {
+    if (campaign.closesAt <= now || !campaign.rfq || !activeCollectives.has(campaign.agent)) continue;
+    const eligible = counts(state, campaign.id, now);
+    const budgets = eligible.filter(item => item.status === 'Interested').map(item => item.budget).sort((a, b) => b - a);
+    for (const policy of state.policies) {
+      if (!activeProviders.has(policy.id)) continue;
+      const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
+      if (previous.some(offer => offer.deadline > now)) continue;
+      const capacity = available(state, policy.id);
+      const ceiling = budgets[policy.threshold - 1];
+      if (!fits(policy, campaign) || capacity < policy.threshold || ceiling === undefined || ceiling < policy.minimum) continue;
+      deals.push({
+        campaign: campaign.id, provider: policy.id, providerName: policy.name ?? 'Clinic',
+        standard: policy.standard, minimum: policy.minimum, capacity, threshold: policy.threshold,
+        groupSize: budgets.length, budgetCeiling: ceiling, round: previous.length + 1,
+      });
+    }
+  }
+  return deals;
+}
+
+export function recordDeal(state: NetworkState, deal: DealResult, now: number) {
+  const campaign = state.campaigns.find(item => item.id === deal.campaign);
+  const policy = state.policies.find(item => item.id === deal.provider);
+  if (!campaign || !policy || campaign.closesAt <= now) return;
+  if (state.offers.some(offer => offer.campaign === deal.campaign && offer.provider === deal.provider && offer.deadline > now)) return;
+  const brief = pendingDeals(state, now).find(item => item.campaign === deal.campaign && item.provider === deal.provider);
+  if (!brief) return;
+  const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.round(value)));
+  const initial = clamp(deal.initial, policy.minimum, policy.standard);
+  const counter = clamp(deal.counter, 100, Math.min(brief.budgetCeiling, policy.standard));
+  const final = clamp(deal.final, policy.minimum, Math.min(policy.standard, brief.budgetCeiling));
+  const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
+  const id = `${campaign.id}/${policy.id}/${previous.length + 1}`;
+  if (final < policy.standard) {
+    state.messages.push({ id: `${id}/initial`, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: initial });
+    state.messages.push({ id: `${id}/counter`, campaign: campaign.id, provider: policy.id, role: 'collective', type: 'Counter', at: now, price: counter });
+  }
+  state.offers.push({
+    id, campaign: campaign.id, provider: policy.id, providerName: brief.providerName, price: final, standard: policy.standard,
+    capacity: brief.capacity, threshold: policy.threshold, deadline: campaign.closesAt,
+    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: final < policy.standard ? 2 : 1,
+  });
+  state.messages.push({ id, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: final });
+}
+
+export function settleRuleDeals(state: NetworkState, now: number) {
+  openNegotiations(state, now);
+  for (const brief of pendingDeals(state, now)) {
+    const middle = Math.floor((brief.standard + brief.minimum) / 2);
+    const final = brief.threshold === 1 && brief.budgetCeiling >= brief.standard ? brief.standard :
+      brief.budgetCeiling >= middle ? middle : brief.minimum;
+    const counter = Math.max(100, Math.min(final, Math.floor(brief.standard * 0.72)));
+    recordDeal(state, { campaign: brief.campaign, provider: brief.provider, initial: brief.standard, counter, final }, now);
+  }
+}
+
+export function reconcileNegotiations(state: NetworkState, now: number) {
+  settleRuleDeals(state, now);
+}
+
+export function networkView(state: NetworkState, actor: Account, now: number): NetworkView {
+  const provider = actor.role === 'provider';
+  const policy = provider && state.policies.some(item => item.id === actor.id) ? provisionedPolicy(state, actor) : null;
+  const agent = state.agents.find(item => item.owner === actor.id);
+  const campaigns: NetworkView['campaigns'] = [];
+  for (const campaign of state.campaigns) {
+    const mine = state.demands.find(item => item.campaign === campaign.id && item.owner === actor.id && activeDemand(item, now));
+    if (provider && (!campaign.rfq || ((!policy || !fits(policy, campaign)) && !state.offers.some(item => item.campaign === campaign.id && item.provider === actor.id)))) continue;
+    if (!provider && !mine && campaign.closesAt <= now) continue;
+    const demand = counts(state, campaign.id, now);
+    const visibleOffers = state.offers.filter(item => item.campaign === campaign.id && (!provider || item.provider === actor.id));
+    const entry: NetworkView['campaigns'][number] = {
+      ...campaign, interested: demand.filter(item => item.status === 'Interested').length,
+      committed: demand.filter(item => item.status === 'Committed').length,
+      confirmed: demand.filter(item => item.status === 'Confirmed').length,
+      offered: visibleOffers.map(offer => {
+        const queue = demand.filter(item => accepting(item, offer, now));
+        const result: NetworkView['campaigns'][number]['offered'][number] = {
+          ...offer, committed: queue.length, confirmed: demand.filter(item => item.offer === offer.id && item.status === 'Confirmed').length,
+          queue: provider ? queue.map(item => item.id) : [],
+        };
+        return result;
+      }).sort((left, right) => left.price - right.price),
+      timeline: (provider || mine ? state.messages.filter(item => item.campaign === campaign.id && (!provider || !item.provider || item.provider === actor.id)) : [])
+        .map(({ provider: _provider, ...message }) => message),
+    };
+    if (mine) entry.mine = { status: mine.status, budget: mine.budget, ...(mine.offer ? { offer: mine.offer } : {}), ...(mine.clinic ? { clinic: mine.clinic } : {}) };
+    campaigns.push(entry);
+  }
+  const tickets = state.tickets.filter(item => (provider ? item.provider : item.member) === actor.id)
+    .map(({ member: _member, provider: _provider, ...item }) => provider && item.result ? { ...item, result: 'submitted' } : item);
+  const clinics = state.policies.map(item => ({
+    id: item.id, name: item.name ?? 'Clinic', standard: item.standard, threshold: item.threshold, region: item.region, windows: item.windows,
+    interested: state.demands.filter(demand => {
+      if (!activeDemand(demand, now)) return false;
+      if (demand.clinic) return demand.clinic === item.id;
+      const campaign = state.campaigns.find(entry => entry.id === demand.campaign);
+      return Boolean(campaign && fits(item, campaign));
+    }).length,
+  }));
+  return {
+    agent: agent ? { id: agent.id, role: agent.role, active: agent.active, ...(agent.registry ? { registry: agent.registry } : {}) } : null,
+    policy, campaigns: campaigns.reverse(), tickets: tickets.reverse(), clinics,
+    pending: provider ? campaigns.filter(item => item.rfq && item.closesAt > now && !item.offered.some(offer => offer.deadline > now)).length : tickets.filter(item => item.status === 'Delivered').length,
+  };
+}
+
+export function runNetwork(state: NetworkState, actor: Account, command: NetworkCommand, request: string, now: number) {
+  const recorded = state.requests.find(item => item.id === request);
+  if (recorded) {
+    check(recorded.owner === actor.id && recorded.payload === JSON.stringify(command), 'Request ID is already in use.');
+    return;
+  }
+  check(state.requests.length < 350, 'This prototype workspace is full.');
+  mutateNetwork(state, actor, command, request, now);
+  if (['connect', 'policy', 'join', 'withdraw', 'confirm', 'complete'].includes(command.type)) openNegotiations(state, now);
+  state.requests.push({ id: request, owner: actor.id, payload: JSON.stringify(command) });
+}
+
+function mutateNetwork(state: NetworkState, actor: Account, command: NetworkCommand, request: string, now: number) {
+  const provider = actor.role === 'provider';
+  const agent = state.agents.find(item => item.owner === actor.id);
+  if (command.type === 'connect') {
+    if (agent) agent.active = true;
+    else state.agents.push({ id: request, owner: actor.id, active: true, role: provider ? 'provider' : 'personal' });
+    return;
+  }
+  check(agent?.active, 'Connect your agent first.');
+  if (command.type === 'policy') {
+    check(provider, 'Provider access required.');
+    check(command.policy.minimum <= command.policy.standard && command.policy.threshold <= command.policy.capacity, 'Check pricing and capacity.');
+    const index = state.policies.findIndex(item => item.id === actor.id);
+    const next = { id: actor.id, name: actor.name, ...command.policy };
+    if (index < 0) state.policies.push(next);
+    else state.policies[index] = next;
+    return;
+  }
+  if (command.type === 'join') {
+    check(!provider && command.consent, 'Member authorization is required.');
+    let campaign = state.campaigns.find(item => item.serviceId === service.id && item.region === command.region &&
+      item.window === command.window && item.closesAt > now);
+    if (!campaign) {
+      campaign = { id: request, agent: `agent-${request}`, serviceId: service.id, region: command.region, window: command.window, closesAt: now + 7 * DAY, rfq: false };
+      state.campaigns.push(campaign);
+      state.agents.push({ id: campaign.agent, owner: `campaign/${campaign.id}`, role: 'collective', active: true, campaign: campaign.id });
+    }
+    check(!state.demands.some(item => item.owner === actor.id && item.campaign === campaign.id && activeDemand(item, now)), 'You already joined this campaign.');
+    if (command.clinic) {
+      const clinic = state.policies.find(item => item.id === command.clinic);
+      check(clinic && fits(clinic, campaign), 'Choose an available clinic.');
+    }
+    state.demands.push({ id: request, owner: actor.id, campaign: campaign.id, budget: command.budget, expiresAt: campaign.closesAt, status: 'Interested',
+      ...(command.clinic ? { clinic: command.clinic } : {}) });
+    return;
+  }
+  if ('agreement' in command) {
+    const booking = state.tickets.find(item => item.id === command.agreement && (provider ? item.provider : item.member) === actor.id);
+    check(booking, 'Booking unavailable.');
+    switch (command.type) {
+      case 'deliver':
+        check(provider && booking.status === 'Booked', 'Only the provider can mark this booking delivered.');
+        booking.status = 'Delivered';
+        if (booking.shareResult) booking.result = `demo-result-${request}`;
+        return;
+      case 'complete':
+        check(!provider && booking.status === 'Delivered' && (!booking.issue || booking.issue.resolvedAt), 'The member can confirm delivery after any issue is resolved.');
+        booking.status = 'Completed';
+        return;
+      case 'report':
+        check(!provider && !booking.issue, 'An issue already exists or this action is unavailable.');
+        booking.issue = { reason: command.reason, evidence: command.evidence, openedAt: now };
+        return;
+      case 'respond':
+        check(provider && booking.issue && !booking.issue.resolvedAt, 'No open issue to respond to.');
+        booking.issue.response = command.response;
+        return;
+      case 'resolve':
+        check(!provider && booking.issue?.response && !booking.issue.resolvedAt, 'Wait for the provider’s response.');
+        booking.issue.resolvedAt = now;
+        return;
+    }
+  }
+
+  const offer = 'offer' in command ? state.offers.find(item => item.id === command.offer) : undefined;
+  const campaign = state.campaigns.find(item => item.id === ('campaign' in command ? command.campaign : offer?.campaign));
+  check(campaign && campaign.closesAt > now, 'Campaign closed or unavailable.');
+  const eligible = counts(state, campaign.id, now);
+  const mine = eligible.find(item => item.owner === actor.id);
+  const message = (type: Message['type'], role: Agent['role'], providerId?: string, amount?: number) => {
+    state.messages.push({ id: request, campaign: campaign.id, role, type, at: now,
+      ...(providerId ? { provider: providerId } : {}), ...(amount !== undefined ? { price: amount } : {}) });
+  };
+  switch (command.type) {
+    case 'withdraw':
+      check(!provider && mine && mine.status !== 'Confirmed', 'A confirmed booking cannot be withdrawn here.');
+      mine.status = 'Withdrawn';
+      return;
+    case 'approve':
+      check(!provider && mine?.status === 'Interested' && offer && offer.deadline > now && command.consent, 'Review an active offer.');
+      check(offer.price <= mine.budget, 'Offer exceeds your authorized budget.');
+      check(eligible.filter(item => item.offer === offer.id && ['Committed', 'Confirmed'].includes(item.status)).length < offer.capacity, 'This offer is full.');
+      Object.assign(mine, { offer: offer.id, status: 'Committed', approvedAt: now, shareResult: command.shareResult });
+      return;
+    case 'confirm': {
+      check(provider && offer?.provider === actor.id && offer.deadline > now && command.consent, 'Provider approval is required.');
+      const policy = provisionedPolicy(state, actor);
+      check(fits(policy, campaign) && offer.price >= policy.minimum && offer.price <= policy.standard, 'The offer conflicts with your current policy.');
+      const queue = eligible.filter(item => accepting(item, offer, now));
+      const booked = eligible.filter(item => item.offer === offer.id && item.status === 'Confirmed').length;
+      check(queue.length > 0 && queue.length + booked >= Math.max(offer.threshold, policy.threshold), 'The booking threshold has not been reached.');
+      check(queue.length <= available(state, actor.id) && queue.length + booked <= offer.capacity, 'There is insufficient capacity.');
+      check(new Set(command.demandIds).size === queue.length && queue.every(item => command.demandIds.includes(item.id)), 'Review the latest booking queue before confirming.');
+      for (const [index, item] of queue.entries()) {
+        item.status = 'Confirmed';
+        state.tickets.push({
+          id: `${request}-${index}`, offer: offer.id, campaign: campaign.id, provider: actor.id, member: item.owner,
+          providerName: actor.name, region: campaign.region, window: campaign.window, price: offer.price, currency: service.currency,
+          cancellation: 'Contact the lab before your appointment window to reschedule or cancel.',
+          appointmentAt: offer.appointmentAt, approvedAt: item.approvedAt!, confirmedAt: now, shareResult: item.shareResult === true, status: 'Booked',
+        });
+      }
+      message('Booking', 'provider', actor.id, offer.price);
+      return;
+    }
+  }
+}

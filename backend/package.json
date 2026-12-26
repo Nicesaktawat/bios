@@ -1,0 +1,33 @@
+{
+  "name": "@bios/backend",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    "./model": "./src/lib/model.ts",
+    "./seed": "./src/lib/seed.ts",
+    "./convex": "./convex/client.ts",
+    "./network": "./src/lib/network.ts",
+    "./registry-model": "./src/lib/registry-model.ts"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3001",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3001",
+    "convex": "convex dev"
+  },
+  "dependencies": {
+    "convex": "^1.52.0",
+    "next": "^16.5.3",
+    "react": "^19",
+    "react-dom": "^19",
+    "viem": "^2.58.15",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "convex-test": "^0.0.54",
+    "typescript": "^5"
+  }
+}
