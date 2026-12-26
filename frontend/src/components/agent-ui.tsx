@@ -10,7 +10,7 @@ import { agentLock, agentStore, emptyAgent, fundAgent, nextTask, perform, retryD
 import { balances, usdcText } from '@/lib/escrow';
 import { chainId, setAgentKey, walletError } from '@/lib/wallet';
 import { useWalletAction, WalletStep } from './escrow-ui';
-import { listPrice, MAX_PRICE, money, PRICE_UNITS, toPrice } from './ui';
+import { listPrice, MAX_PRICE, money, PRICE_UNITS, toPrice, useUI } from './ui';
 
 type Props = { data: NetworkView; provider: boolean; account: string; run: (command: NetworkCommand, success?: string) => Promise<boolean> };
 const RETRY = 15000;
@@ -60,6 +60,7 @@ export function AgentWalletPanel({ data, provider, account }: Omit<Props, 'run'>
   const wallet = useAgentWallet(account);
   const { now, issue } = useAgentStatus();
   const { step, start, working } = useWalletAction();
+  const notify = useUI(state => state.notify);
   const [adding, setAdding] = useState(false);
   const [left, setLeft] = useState<Awaited<ReturnType<typeof balances>>>();
   const refresh = `${wallet?.address}/${wallet?.on}/${now}/${working}`;
@@ -90,7 +91,7 @@ export function AgentWalletPanel({ data, provider, account }: Omit<Props, 'run'>
         {!wallet?.on && !adding && <button className="button primary" disabled={working || !data.agent?.active} onClick={() => setAdding(true)}>Set up agent</button>}
         {wallet?.on && <button className="button secondary" onClick={() => void agentStore(account).update(chainId, { on: false })}>Pause</button>}
         {wallet && !wallet.on && !adding && <button className="button secondary" disabled={working} onClick={() => void agentStore(account).update(chainId, { on: true })}>Resume</button>}
-        {wallet && <button className="button secondary" disabled={working || Boolean(now)} onClick={() => void start(() => emptyAgent(account), 'The money is back in your wallet.')}>Take money back</button>}
+        {wallet && <button className="button secondary" disabled={working || Boolean(now)} onClick={() => void start(async () => { const done = await emptyAgent(account, provider ? [] : data.tickets); if (done) notify(done); })}>Take money back</button>}
       </div>
     </div>
     {adding && <form className="fields" onSubmit={fund}>

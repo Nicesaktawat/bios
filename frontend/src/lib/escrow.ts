@@ -37,7 +37,8 @@ export const disputeReason: Record<typeof issueKinds[number], DisputeReason> = {
 };
 
 /** Where the money of one booking is, in a sentence for the chat. `None` means it is signed but not paid. */
-export function bookingProgress(status: Agreement['status'], price: string, lab: string, when: string) {
+export function bookingProgress(status: Agreement['status'], price: string, lab: string, when: string, hasReport = true) {
+  if (status === 'EvidenceSubmitted' && !hasReport) return `${lab} recorded the delivery, but its report has not arrived here yet. ${price} is still in escrow.`;
   const text: Record<Agreement['status'], string> = {
     None: `${lab} signed your booking. Payment into escrow is next.`,
     Funded: `${price} is in escrow. Show your pass at ${lab}, ${when}.`,
@@ -202,9 +203,17 @@ export async function openPass(booking: Booking, account: string): Promise<{ url
   return { url, ticket };
 }
 
+/** The agent pays without asking, so the tests and dates in the ticket must be the ones the member approved. */
+export function asApproved({ terms, details }: Pick<Ticket, 'terms' | 'details'>, appointmentAt: number) {
+  const { bookBy, cancelBy, deliverBy } = deadlines({ deadline: appointmentAt, appointmentAt });
+  return details.service === service.title && details.items.join() === service.items.join() && terms.reviewWindow === REVIEW_WINDOW
+    && terms.quoteExpiry === BigInt(bookBy) && terms.cancelBy === BigInt(cancelBy) && terms.deliverBy === BigInt(deliverBy);
+}
+
 export async function pay(booking: Booking, account: string) {
   if (await agreementOf(booking)) return;
   const { ticket } = await openPass(booking, account);
+  if (!asApproved(ticket, booking.appointmentAt)) throw new Error('The lab signed other tests or dates than you approved. Nothing was paid.');
   const intent = await trust.prepareOpen(ticket);
   await send(await connect(ticket.terms.member), intent);
 }
@@ -298,8 +307,8 @@ export async function withdrawAll() {
 }
 
 /** Frees reservations whose group failed or whose booking deadline passed. */
-export async function reclaim() {
-  const signer = await connect();
+export async function reclaim(from?: string) {
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const { timestamp } = await client.getBlock();
   let freed = 0;

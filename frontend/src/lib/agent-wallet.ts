@@ -5,7 +5,7 @@ import { encodeFunctionData, erc20Abi, type Address, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { getDeployment, memberIntents, serviceEscrowAbi, waitForSuccess } from '@plc/protocol/chain';
 import type { NetworkView } from '@bios/backend/network';
-import { balances, confirmGroup, pay, publishOffer, reserve, type Booking } from './escrow';
+import { agreementOf, balances, confirmGroup, pay, publishOffer, reclaim, reserve, type Booking } from './escrow';
 import { chainId, client, connect, send } from './wallet';
 
 type Offer = NetworkView['campaigns'][number]['offered'][number];
@@ -150,18 +150,23 @@ export async function fundAgent(account: string, provider: boolean, usdc: bigint
   await store.update(chainId, { on: true });
 }
 
-/** Sends everything that is not in a booking back to the wallet it came from. */
-export async function emptyAgent(account: string) {
+/** Sends everything that is not in a booking back to the wallet it came from. An open booking keeps the test ETH, because a dispute costs a fee. */
+export async function emptyAgent(account: string, bookings: Booking[]) {
   const store = agentStore(account);
   const wallet = await store.get(chainId);
   if (!wallet) return;
   await store.update(chainId, { on: false });
   const signer = await connect(wallet.address);
+  if ((await balances(wallet.address)).reserved) await reclaim(wallet.address);
   const { available } = await balances(wallet.address);
   if (available) await send(signer, memberIntents(chainId).withdraw(available));
   const { wallet: usdc } = await balances(wallet.address);
   if (usdc) await waitForSuccess(client, await signer.sendTransaction({ to: getDeployment(chainId).usdc, data: transfer(wallet.owner, usdc) }), 'Return test USDC');
+  const own = bookings.filter(item => item.escrow?.wallet.toLowerCase() === wallet.address.toLowerCase());
+  const open = (await Promise.all(own.map(agreementOf))).some(item => item && ['Funded', 'InProgress', 'EvidenceSubmitted'].includes(item.status));
+  if (open) return 'The money is back in your wallet. A little test ETH stays with your agent, so it can still cancel or open a dispute for your booking.';
   const [eth, gas, price] = await Promise.all([client.getBalance({ address: wallet.address }), client.estimateGas({ account: wallet.address, to: wallet.owner, value: 1n }), client.getGasPrice()]);
   const keep = gas * price * 3n;
   if (eth > keep) await waitForSuccess(client, await signer.sendTransaction({ to: wallet.owner, value: eth - keep }), 'Return test ETH');
+  return 'The money is back in your wallet.';
 }

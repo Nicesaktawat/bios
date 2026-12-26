@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import type { NetworkView } from '@bios/backend/network';
 import { nextTask, retryDelay, waitingFor } from '../src/lib/agent-wallet';
-import { bookingProgress, disputeWarning } from '../src/lib/escrow';
+import { service } from '@bios/backend/network';
+import { asApproved, bookingProgress, deadlines, disputeWarning } from '../src/lib/escrow';
 import { withFeeRoom } from '../src/lib/wallet';
 
 const address = '0xAbababababababababababababababababababab' as const;
@@ -89,4 +90,16 @@ test('the chat says where the money is after a refund or a dispute', () => {
   expect(text('Refunded')).not.toContain('escrow');
   expect(text('Disputed')).toContain('until the jurors decide');
   expect(text('Settled')).toContain('received the payment');
+});
+
+test('a booking is paid only for the approved tests and dates', () => {
+  const appointmentAt = 1_800_000_000_000;
+  const { bookBy, cancelBy, deliverBy } = deadlines({ deadline: appointmentAt, appointmentAt });
+  const signed = (terms: object = {}, details: object = {}) => ({
+    terms: { quoteExpiry: BigInt(bookBy), cancelBy: BigInt(cancelBy), deliverBy: BigInt(deliverBy), reviewWindow: 3 * 86400, ...terms },
+    details: { labName: 'Lab', service: service.title, items: [...service.items], ...details } }) as unknown as Parameters<typeof asApproved>[0];
+  expect(asApproved(signed(), appointmentAt)).toBe(true);
+  expect(asApproved(signed({}, { items: service.items.slice(1) }), appointmentAt)).toBe(false);
+  expect(asApproved(signed({ reviewWindow: 3600 }), appointmentAt)).toBe(false);
+  expect(asApproved(signed({ deliverBy: BigInt(deliverBy) + 86400n }), appointmentAt)).toBe(false);
 });

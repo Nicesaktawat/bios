@@ -66,7 +66,7 @@ function BookingLine({ booking, account }: { booking: Booking; account: string }
   if (agreement === undefined) return null;
   const status = agreement?.status ?? 'None';
   return <>
-    <p>{bookingProgress(status, money(booking.price), booking.providerName, when(booking.appointmentAt))}</p>
+    <p>{bookingProgress(status, money(booking.price), booking.providerName, when(booking.appointmentAt), Boolean(booking.result))}</p>
     {status === 'EvidenceSubmitted' && booking.status === 'Delivered' && <p><Link className="inline-link" href="/agreements">Check it, then confirm delivery or report an issue</Link></p>}
     {status === 'Disputed' && <p><Link className="inline-link" href="/disputes">See the case</Link></p>}
     {status === 'Funded' && <button type="button" className="button primary" onClick={() => setOpen(true)}>Show my QR pass</button>}

@@ -14,7 +14,7 @@ import { budgetOf, Empty, hasLab, MAX_PRICE, Modal, money, PRICE_UNITS, SectionT
 import { RegistryControl } from './registry';
 import { CampaignFlow, MemberSteps } from './campaign-flow';
 import { AgentTalk, AgentWalletPanel, useAgentWallet } from './agent-ui';
-import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
+import { BalancePanel, dateTime, EscrowPanel, type Pass, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
 export type RunNetwork = (command: NetworkCommand, success?: string) => Promise<boolean>;
@@ -199,20 +199,24 @@ export function Catalog(props: Props) {
   </>;
 }
 
-function BookingCard({ booking, provider, run, busy, account, pass }: Props & { booking: Booking; pass?: { ok: boolean; problems: string[] } }) {
+function BookingCard({ booking, provider, run, busy, account, pass }: Props & { booking: Booking; pass?: Pass }) {
   const [dialog, setDialog] = useState<'ticket' | 'issue'>();
-  const unresolved = booking.issue && !booking.issue.resolvedAt;
+  const [chainStatus, setChainStatus] = useState<string>();
+  // Once the chain has moved on, the talk between member and lab is over.
+  const outcome = chainStatus === 'Disputed' ? 'The jurors decide now.' : chainStatus === 'Settled' ? 'Closed. The lab was paid.'
+    : chainStatus === 'Refunded' ? 'Closed. The member was refunded.' : chainStatus === 'SplitSettlement' ? 'Closed. The payment was split.' : undefined;
+  const unresolved = booking.issue && !booking.issue.resolvedAt && !outcome;
   return <article id={booking.id} className="panel content-panel network-booking">
-    <div className="record-heading"><h2>{service.title}</h2><span className="badge">{booking.status}</span></div>
+    <div className="record-heading"><h2>{service.title}</h2><span className="badge">{chainStatus === 'Refunded' ? 'Closed' : booking.status}</span></div>
     <p>{booking.providerName} · {appointment(booking.appointmentAt)}</p>
     <div className="campaign-meta"><span>{money(booking.price)}</span><span><ShieldCheck size={14} />Both parties approved</span></div>
     <div className="actions">
       {!provider && booking.escrow && <button className="button secondary" onClick={() => setDialog('ticket')}><Ticket size={16} /> View pass</button>}
-      {!provider && booking.escrow && !booking.issue && booking.status !== 'Completed' && <button className="inline-link" onClick={() => setDialog('issue')}>Report issue <ChevronRight size={15} /></button>}
+      {!provider && booking.escrow && !booking.issue && !outcome && booking.status !== 'Completed' && <button className="inline-link" onClick={() => setDialog('issue')}>Report issue <ChevronRight size={15} /></button>}
     </div>
-    <EscrowPanel booking={booking} provider={provider} account={account} run={run} busy={busy} pass={pass} />
+    <EscrowPanel booking={booking} provider={provider} account={account} run={run} busy={busy} pass={pass} onStatus={setChainStatus} />
     {booking.issue && <div className="dispute-box">
-      <b>{booking.issue.reason}</b><p>{booking.issue.resolvedAt ? 'Resolved' : booking.issue.response ?? 'Waiting for provider response'}</p>
+      <b>{booking.issue.reason}</b><p>{booking.issue.resolvedAt ? 'Resolved' : outcome ?? booking.issue.response ?? 'Waiting for provider response'}</p>
       <small>{booking.issue.evidence}</small>
       {provider && unresolved && <form className="inline-form" onSubmit={event => {
         event.preventDefault();
@@ -242,7 +246,7 @@ function BookingCard({ booking, provider, run, busy, account, pass }: Props & { 
 export function Bookings({ issuesOnly = false, fulfillment = false, only, ...props }: Props & { issuesOnly?: boolean; fulfillment?: boolean; only?: string }) {
   const items = props.data.tickets.filter(item => (!only || item.id === only) && (!issuesOnly || item.issue) && (!fulfillment || item.status !== 'Completed'));
   const [scan, setScan] = useState(false);
-  const [passes, setPasses] = useState<Record<string, { ok: boolean; problems: string[] }>>({});
+  const [passes, setPasses] = useState<Record<string, Omit<Pass, 'again'> & { url: string }>>({});
   const notify = useUI(state => state.notify);
   const tickets = props.data.tickets;
   /** Checks the lab's own signature and the payment on chain. Nothing starts until the lab clicks. */
@@ -253,7 +257,7 @@ export function Bookings({ issuesOnly = false, fulfillment = false, only, ...pro
     let problems: string[];
     try { problems = await checkScannedPass(url, booking); }
     catch (error) { problems = [walletError(error)]; }
-    setPasses(previous => ({ ...previous, [id]: { ok: problems.length === 0, problems } }));
+    setPasses(previous => ({ ...previous, [id]: { ok: problems.length === 0, problems, url } }));
     if (problems.length) notify(problems[0], true);
   }, [notify, tickets]);
 
@@ -268,7 +272,10 @@ export function Bookings({ issuesOnly = false, fulfillment = false, only, ...pro
     <SectionTitle title={only ? 'Booking ticket' : issuesOnly ? 'Service issues' : fulfillment ? 'Fulfillment' : 'Bookings'}>
       {fulfillment && props.provider && <button className="button primary" type="button" onClick={() => setScan(true)}><ScanLine size={16} /> Scan pass</button>}
     </SectionTitle>
-    {items.length ? <div className="two-col">{items.map(booking => <BookingCard key={booking.id} booking={booking} pass={passes[booking.id]} {...props} />)}</div> :
+    {items.length ? <div className="two-col">{items.map(booking => {
+      const pass = passes[booking.id];
+      return <BookingCard key={booking.id} booking={booking} pass={pass && { ...pass, again: () => void check(booking.id, pass.url) }} {...props} />;
+    })}</div> :
       <Empty title={only ? 'Pass not found' : issuesOnly ? 'No open issues' : 'No bookings yet'} detail={only ? 'This account has no booking for this pass. Check the link, or open it with the account of the lab that signed it.' : issuesOnly ? 'Reports appear here.' : fulfillment ? 'Scan a member’s pass to start a booking.' : 'Confirmed offers become bookings.'} />}
     {scan && <TicketScan onScan={check} onClose={() => setScan(false)} />}
   </>;

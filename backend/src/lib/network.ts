@@ -299,6 +299,12 @@ function mutateNetwork(state: NetworkState, actor: Account, command: NetworkComm
     check(provider, 'Provider access required.');
     check(command.policy.minimum <= command.policy.standard && command.policy.threshold <= command.policy.capacity, 'Check pricing and capacity.');
     check(command.policy.minimum <= highestGroupPrice(command.policy.standard), 'Set the minimum at least 5% below the list price. Otherwise no group price is possible.');
+    const { policy } = command;
+    check(state.offers.every(offer => {
+      const campaign = state.campaigns.find(item => item.id === offer.campaign);
+      return offer.provider !== actor.id || offer.deadline <= now || !campaign || !state.demands.some(item => accepting(item, offer, now))
+        || (fits(policy, campaign) && offer.price >= policy.minimum && offer.price <= policy.standard && policy.threshold <= offer.threshold);
+    }), 'Members already reserved a place. Keep that price, place and time until the group is confirmed.');
     const index = state.policies.findIndex(item => item.id === actor.id);
     const next = { id: actor.id, name: actor.name, ...command.policy };
     if (index < 0) state.policies.push(next);

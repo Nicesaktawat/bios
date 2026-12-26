@@ -35,6 +35,18 @@ function group(minimum: number) {
 }
 
 describe('Group price', () => {
+  test('stays valid once members reserved a place', () => {
+    const { state, now, invoke, a, lab } = group(90000);
+    settleRuleDeals(state, now);
+    const [offer] = state.offers;
+    invoke(lab, { type: 'publish', offer: offer.id, chainOffer: '1', wallet: `0x${'f'.repeat(40)}`, consent: true });
+    const save = (change: object) => () => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], ...change } });
+    invoke(a, { type: 'approve', offer: offer.id, consent: true, wallet: `0x${'1'.repeat(40)}`, commitment: '1', publicKey: 'B'.repeat(87) });
+    expect(save({ minimum: offer.price + 1 })).toThrow('Members already reserved a place');
+    expect(save({ windows: ['Weekend mornings'] })).toThrow('Members already reserved a place');
+    expect(save({ minimum: offer.price })).not.toThrow();
+  });
+
   test('of another clinic is hidden from a member who chose one, and refused', () => {
     const { state, now, invoke, a, b, lab } = group(90000);
     settleRuleDeals(state, now);

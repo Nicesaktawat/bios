@@ -151,7 +151,7 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await click(member, 'Review');
   await member.evaluate(() => { (window as Window & { rejectIn?: number }).rejectIn = 3; });
   await click(member, 'Reserve and approve');
-  await expect(member.getByText('You rejected the wallet request. Nothing was sent.')).toBeVisible();
+  await expect(member.getByText('You rejected the wallet request. This step was not sent.')).toBeVisible();
   expect(await availableOf(accounts.member)).toBeGreaterThan(0n);
   await member.keyboard.press('Escape');
   await click(member, 'Refresh');
@@ -200,9 +200,8 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
     await expect(provider.locator('.escrow-panel').getByText('Not paid into escrow yet')).toBeVisible();
     await click(page, 'Pay into escrow');
     await expect(status(page)).toHaveText('Paid into escrow');
-    await go(provider, '/provider/fulfillment');
-    await go(provider, pass);
-    await expect(provider.getByText('Valid pass. The payment is in escrow.')).toBeVisible();
+    // The lab keeps the page open. The pass turns valid by itself.
+    await expect(provider.getByText('Valid pass. The payment is in escrow.')).toBeVisible({ timeout: 15000 }); // it reads the chain every 5 seconds
     await click(provider, 'Start service');
     await expect(status(provider)).toHaveText('Service started');
     await click(provider, 'Send report');
@@ -210,6 +209,11 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
 
   // Normal booking: a complete report, then the lab is paid.
   await payAndStart(member);
+  // The upload fails after the chain step. The member must not read that a report has arrived.
+  await provider.route('**/api/bios/network', route => (route.request().postData() ?? '').includes('"deliver"') ? route.abort() : route.continue());
+  await click(provider, 'Sign and send');
+  await expect(status(member)).toHaveText('Waiting for the report', { timeout: 20000 });
+  await provider.unroute('**/api/bios/network');
   await click(provider, 'Sign and send');
   await click(member, 'Check and save report');
   await expect(member.getByText('All 5 tests delivered.')).toBeVisible();
@@ -255,6 +259,7 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await local.waitForTransactionReceipt({ hash });
   await expect(status(partner)).toHaveText('Refunded', { timeout: 15000 });
   expect(await availableOf(accounts.partner)).toBe(amount);
+  await expect(partner.getByText('Closed. The member was refunded.')).toBeVisible();
 
   // Results and test names never reach our server in a readable form.
   expect(sent.some(body => body.includes('"type":"deliver"'))).toBe(true);
@@ -378,7 +383,7 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   // What the agent did not spend comes back to the wallet that funded it.
   await member.goto('/campaigns');
   await click(member, 'Take money back');
-  await expect(member.getByText('The money is back in your wallet.')).toBeVisible();
+  await expect(member.getByText('A little test ETH stays with your agent')).toBeVisible(); // the booking is still open
   const { price } = (await (await member.request.get('/api/bios/state')).json()).network.tickets[0];
   expect(await usdcOf(accounts.member)).toBe(before - BigInt(price) * 10n);
   await second.close();

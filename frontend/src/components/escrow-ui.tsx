@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import type { Address } from 'viem';
 import { ExternalLink, Scale, Wallet } from 'lucide-react';
@@ -63,11 +63,20 @@ const statusText: Record<Agreement['status'], string> = {
   Disputed: 'In dispute', Settled: 'Lab paid', Refunded: 'Refunded', SplitSettlement: 'Split between both sides',
 };
 
-type PanelProps = { booking: Booking; provider: boolean; account: string; run: Run; busy: boolean; pass?: { ok: boolean; problems: string[] } };
+/** The lab's check of one scanned pass. `again` repeats it, for example after the member pays. */
+export type Pass = { ok: boolean; problems: string[]; again: () => void };
+type PanelProps = { booking: Booking; provider: boolean; account: string; run: Run; busy: boolean; pass?: Pass; onStatus?: (status?: Agreement['status']) => void };
 
 /** Payment status and every action that moves money for one booking. */
-export function EscrowPanel({ booking, provider, account, run, busy, pass }: PanelProps) {
+export function EscrowPanel({ booking, provider, account, run, busy, pass, onStatus }: PanelProps) {
   const { agreement, offline, refresh } = useAgreement(booking);
+  const chainStatus = agreement?.status;
+  const latest = useRef({ pass, onStatus });
+  useEffect(() => { latest.current = { pass, onStatus }; });
+  useEffect(() => {
+    latest.current.onStatus?.(chainStatus);
+    if (chainStatus === 'Funded' && latest.current.pass?.ok === false) latest.current.pass.again();
+  }, [chainStatus]);
   const { step, start, working } = useWalletAction();
   const [dialog, setDialog] = useState<'deliver' | 'dispute'>();
   const [report, setReport] = useState<{ missing: string[]; ordered: number; delivered: number }>();
@@ -84,14 +93,16 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
   const can = (name: Agreement['actions'][number]) => !provider && Boolean(agreement?.actions.includes(name));
   const reviewOver = agreement?.status === 'EvidenceSubmitted' && Number(agreement.reviewEndsAt) * 1000 < Date.now();
   const settled = agreement?.status === 'Settled';
+  const noReport = agreement?.status === 'EvidenceSubmitted' && !booking.result;
   const courtName = simulatedCourt ? 'simulated court' : 'Kleros';
 
   return <div className="escrow-panel">
-    <p role="status" aria-label="Escrow status"><span className="badge">{agreement === undefined ? 'Reading the chain…' : statusText[agreement?.status ?? 'None']}</span>
+    <p role="status" aria-label="Escrow status"><span className="badge">{agreement === undefined ? 'Reading the chain…' : noReport ? 'Waiting for the report' : statusText[agreement?.status ?? 'None']}</span>
       {offline && <small className="muted"> Cannot reach the chain. Retrying.</small>}</p>
     {agreement?.status === 'EvidenceSubmitted' && <small className="muted">Review ends {dateTime(agreement.reviewEndsAt)}. After that the lab can collect the payment.</small>}
+    {noReport && !provider && <small className="muted">The lab recorded the delivery on chain, but its report has not arrived here. If it does not come, report an issue and open a dispute before the review ends.</small>}
     {agreement?.status === 'Funded' && !provider && <small className="muted">The lab must deliver by {dateTime(agreement.deliverBy)}, or you can claim a full refund.</small>}
-    {pass && <p role="status">{pass.ok ? 'Valid pass. The payment is in escrow.' : pass.problems.join('. ')}</p>}
+    {pass && (!pass.ok || agreement?.status === 'Funded') && <p role="status">{pass.ok ? 'Valid pass. The payment is in escrow.' : pass.problems.join('. ')}</p>}
     <WalletStep step={step} />
     <div className="actions">
       {!provider && agreement === null && <button className="button primary" disabled={disabled}
