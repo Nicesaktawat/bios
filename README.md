@@ -44,7 +44,7 @@ const { transaction } = await trust.prepareAction(id, { action: "dispute", reaso
 const record = await trust.getLabRecord(labAddress);   // counts from the chain
 ```
 
-The lab agent makes tickets with `newTicket` and reports with `sealReport`. The member checks a report with `checkReport`. A pass names the ordered tests, so the member should show it only to the lab. `bun run pass:preview` writes an example page.
+The lab agent makes tickets with `newTicket` and reports with `sealReport`. The member checks a report with `checkReport`. A pass names the ordered tests, so the member should show it only to the lab. `bun run pass:preview` writes an example page. `bun run pass:demo` shows a QR code that a phone on the same Wi-Fi can scan and check.
 
 ## Deploy to testnet
 
