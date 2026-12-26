@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./chain": "./src/chain/index.ts"
+    "./chain": "./src/chain/index.ts",
+    "./chain/local": "./src/chain/scripts/local-chain.ts",
+    "./messages": "./src/messages/index.ts"
   },
   "dependencies": {
-    "viem": "^2.58.15"
+    "viem": "^2.58.15",
+    "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,14 @@
+{
+  "name": "@plc/lab-agent",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "dependencies": {
+    "@plc/protocol": "workspace:*",
+    "hono": "^5.0.6",
+    "viem": "^2.58.15",
+    "zod": "^4.6.7"
+  }
+}

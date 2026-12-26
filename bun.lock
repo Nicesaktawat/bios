@@ -1,5 +1,5 @@
 {
-  "lockfileVersion": 2,
+  "lockfileVersion": 1,
   "configVersion": 1,
   "workspaces": {
     "": {
@@ -16,6 +16,27 @@
         "hono": "^5.0.6",
       },
     },
+    "apps/lab-agent": {
+      "name": "@plc/lab-agent",
+      "dependencies": {
+        "@plc/protocol": "workspace:*",
+        "hono": "^5.0.6",
+        "viem": "^2.58.15",
+        "zod": "^4.6.7",
+      },
+    },
+    "apps/personal-agent": {
+      "name": "@plc/personal-agent",
+      "dependencies": {
+        "@plc/protocol": "workspace:*",
+        "hono": "^5.0.6",
+        "viem": "^2.58.15",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@plc/lab-agent": "workspace:*",
+      },
+    },
     "contracts": {
       "name": "@plc/contracts",
       "devDependencies": {
@@ -28,6 +49,7 @@
       "version": "0.0.0",
       "dependencies": {
         "viem": "^2.58.15",
+        "zod": "^4.6.7",
       },
     },
   },
@@ -47,6 +69,10 @@
     "@plc/chain-feed": ["@plc/chain-feed@workspace:apps/chain-feed"],
 
     "@plc/contracts": ["@plc/contracts@workspace:contracts"],
+
+    "@plc/lab-agent": ["@plc/lab-agent@workspace:apps/lab-agent"],
+
+    "@plc/personal-agent": ["@plc/personal-agent@workspace:apps/personal-agent"],
 
     "@plc/protocol": ["@plc/protocol@workspace:packages/protocol"],
 
@@ -108,7 +134,7 @@
 
     "eventemitter3": ["eventemitter3@5.0.1", "", {}, "sha512-GWkBvjiSZK87ELrYOSESUYeVIc9mvLLf/nXalMOS5dYrgZq9o5OVkbZAVM06CVxYsCwH9BDZFPlQTlPA1j4ahA=="],
 
-    "forge-std": ["forge-std@github:foundry-rs/forge-std#429be6e", {}, "foundry-rs-forge-std-429be6e", "sha512-CVgj52tEmup34FT7LZG3qkvkBrTZOEzKEpzkLwlvSxPsNA1UJEmi3vtEu4wPKKEreORsygnr4DKW/E+dZh5d4w=="],
+    "forge-std": ["forge-std@github:foundry-rs/forge-std#429be6e", {}, "foundry-rs-forge-std-429be6e"],
 
     "hono": ["hono@5.0.6", "", {}, "sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ=="],
 
@@ -123,6 +149,8 @@
     "viem": ["viem@2.58.15", "", { "dependencies": { "@noble/curves": "1.9.1", "@noble/hashes": "1.8.0", "@scure/bip32": "1.7.0", "@scure/bip39": "1.6.0", "abitype": "1.2.3", "isows": "1.0.7", "ox": "0.16.9", "ws": "8.23.1" }, "peerDependencies": { "mppx": ">=0.17.0", "typescript": ">=5.0.4" }, "optionalPeers": ["mppx", "typescript"] }, "sha512-BJdchHq35RnEjJ6dkjzPQonh55do+Xa3GST77ZZKNhzuu6UEKAvir95ApNc94WQzJ8+Rv5KT6CeYWMcSkSXE4g=="],
 
     "ws": ["ws@8.23.1", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="],
+
+    "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }

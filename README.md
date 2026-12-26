@@ -26,4 +26,13 @@ bun run chain:feed            # live events on http://localhost:8787/events/stre
 bun run contracts:test:fork   # our escrow against the real Kleros testnet court
 ```
 
+## Run the agents
+
+```bash
+bun run agents:local          # local chain, 3 labs, and the agents of members A, B and C
+bun run agents:demo           # full journey: A and B pay, C disputes (second terminal; restart agents:local before each run)
+```
+
+Every agent and lab is its own process. Agents listen on 4101 to 4103, labs on 4001 to 4003, lab demo controls on 4011 to 4013. Negotiation uses fixed rules; no LLM is involved yet.
+
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.
