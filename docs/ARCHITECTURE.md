@@ -2,7 +2,7 @@
 
 Implements the Lab journey in [SPEC.md](SPEC.md) section 11. Who builds what: [BACKEND_SPLIT.md](BACKEND_SPLIT.md).
 
-**Status:** proposed. Nothing here is built yet.
+**Status:** contracts, chain client and `chain-feed` are built and tested on a local chain. The agents are still proposed.
 
 ## 1. Components
 
@@ -136,6 +136,21 @@ The spec's diagram has no exit when a lab starts work and then disappears. `refu
 
 Refunds go to the member's treasury balance, where they can be withdrawn. The platform fee applies only to the part paid to the lab.
 
+### Settled while building
+
+| Topic | Rule |
+|---|---|
+| Linking the contracts | The deployer calls `treasury.setEscrow` once. It can never change. |
+| Platform fee | `open` rejects terms unless `feeBps` is exactly 500, so a lab cannot sign a lower fee. |
+| `open` | Also checks that the commitment is the caller's own, unused, for this lab's successfully closed offer, before `bookBy`, and priced at or below the group price. |
+| Refunds | The escrow approves the exact amount and `credit` pulls it, so a balance never rises without money behind it. |
+| Kleros fee | `dispute` needs exactly `disputeFee()`. Kleros keeps any excess. |
+| Dispute evidence | `dispute` forwards the text to the Kleros evidence module. The contract cannot check it, so always build it with `disputeEvidence` from `@plc/protocol/chain`. |
+| Simulated rulings | Only on the local chain. The deployed escrow's court cannot be swapped for a mock. |
+| Disputed demo booking | Uses its own second offer, because a wallet gets one commitment per offer. |
+
+The signed `Terms` format is fixed by `IServiceEscrow.sol`, with a test vector in `packages/protocol/src/chain/fixtures/terms-vector.json`. `TxIntent.value` is wei as a decimal string.
+
 ## 4. Agent APIs
 
 Requests between agents are signed by the agent's own key. The member authorizes that key once with an EIP-712 `AgentDelegation { member, agent, expiresAt }`. It allows quoting, booking and fetching reports. It grants no on-chain rights.
@@ -203,7 +218,7 @@ The four scripted members use real testnet wallets and transactions. The demo mu
 
 ## 6. Kleros
 
-- Arbitrum Sepolia, KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`, court 8, 3 jurors.
+- Arbitrum Sepolia, KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`, court 8 ("Agentic Commerce Court", small commercial disputes with AI-agent jurors), 3 jurors.
 - Register our own dispute template, so jurors see our question and choices.
 - `evidenceURI` is public forever. Build it from fixed fields only: agreement id, reason code, deadlines and the evidence commitment. No free text, test names or results.
 - Fee: 0.00081 test ETH. Periods: evidence 15 min, commit 45, vote 30, appeal 45, so up to 2h15m plus the time to move between periods (read from the contract on 26 Dec 2026).

@@ -12,7 +12,12 @@
     "test": "bun test",
     "contracts:build": "bun run --cwd contracts build",
     "contracts:test": "bun run --cwd contracts test",
-    "contracts:abi": "bun run --cwd contracts abi"
+    "contracts:abi": "bun run --cwd contracts abi",
+    "contracts:test:fork": "bun run --cwd contracts test:fork",
+    "chain:local": "bun packages/protocol/src/chain/scripts/local-chain.ts",
+    "chain:journey": "bun packages/protocol/src/chain/scripts/journey.ts",
+    "chain:testnet": "bun packages/protocol/src/chain/scripts/testnet.ts",
+    "chain:feed": "bun run --cwd apps/chain-feed start"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

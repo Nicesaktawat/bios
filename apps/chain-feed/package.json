@@ -1,0 +1,12 @@
+{
+  "name": "@plc/chain-feed",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@plc/protocol": "workspace:*",
+    "hono": "^5.0.6"
+  }
+}

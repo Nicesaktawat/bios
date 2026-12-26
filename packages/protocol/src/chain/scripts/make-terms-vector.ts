@@ -1,7 +1,7 @@
-// Regenerates src/chain/fixtures/terms-vector.json. The key is Anvil's public test key #1. Never use it elsewhere.
+// Regenerates ../fixtures/terms-vector.json. The key is Anvil's public test key #1. Never use it elsewhere.
 import { getAddress, hashTypedData, pad } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { termsDomain, termsTypes, type Terms } from "../src/chain/terms.ts";
+import { termsDomain, termsTypes, type Terms } from "../terms.ts";
 
 const providerKey = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const provider = privateKeyToAccount(providerKey);
@@ -29,6 +29,6 @@ const vector = {
   signature: await provider.signTypedData(typed),
 };
 await Bun.write(
-  new URL("../src/chain/fixtures/terms-vector.json", import.meta.url),
+  new URL("../fixtures/terms-vector.json", import.meta.url),
   JSON.stringify(vector, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n",
 );

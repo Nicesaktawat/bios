@@ -57,7 +57,7 @@ interface IServiceEscrow {
     event ServiceStarted(bytes32 indexed agreementId);
     event EvidenceCommitted(bytes32 indexed agreementId, bytes32 evidenceCommitment, uint64 reviewEndsAt);
     event DisputeOpened(bytes32 indexed agreementId, uint256 indexed disputeId);
-    /// @notice Final event of every agreement. Amounts always add up to the agreed price.
+    /// @notice Emitted once, when an agreement ends. Amounts always add up to the agreed price.
     event AgreementClosed(
         bytes32 indexed agreementId, Status status, uint256 toMember, uint256 toProvider, uint256 platformFee
     );
