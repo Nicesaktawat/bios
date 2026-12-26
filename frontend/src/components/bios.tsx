@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Activity, ArrowDownUp, ArrowUpRight, Bell, ChevronsUpDown, ChevronDown, ChevronRight, CircleHelp, FileCheck2, FlaskConical, HeartPulse, LayoutGrid, Menu, Scale, ShieldCheck, Sparkles, Users, X } from 'lucide-react';
-import { ClerkProvider, SignInButton, SignOutButton, useAuth } from '@clerk/nextjs';
+import { ClerkProvider, SignInButton, SignOutButton, useAuth, useUser } from '@clerk/nextjs';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { ConvexReactClient, useMutation, useQuery, useConvexAuth } from 'convex/react';
 import { current, ensureMember, loginLab, logoutLab, submitNetwork } from '@bios/backend/convex';
@@ -17,6 +17,8 @@ import { AgentRunner } from './agent-ui';
 import { demoProfiles, type DemoProfile } from '@bios/backend/seed';
 import { requestError } from '@/lib/errors';
 import { Modal, Toast, useUI } from './ui';
+import { DemoDeal } from './demo-deal';
+import { canRunDemoDeal } from '@/lib/demo-accounts';
 
 const memberNav = [
   { name: 'Overview', path: '/overview', icon: LayoutGrid },
@@ -160,6 +162,8 @@ function Demo({ route }: { route: string }) {
 function Connected({ route }: { route: string }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const { getToken, userId } = useAuth();
+  const { user } = useUser();
+  const email = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses[0]?.emailAddress;
   const [labSession, setLabSession] = useState<string | null>(null);
   const [labReady, setLabReady] = useState(false);
   const data = useQuery(current, labSession ? { labSession } : isAuthenticated ? {} : 'skip');
@@ -204,7 +208,7 @@ function Connected({ route }: { route: string }) {
   if (!labSession && !isLoading && !isAuthenticated) return <LoginScreen onLabSession={saveLabSession} />;
   if (!labSession && data === null && isAuthenticated) return <AccountSetup key={userId} />;
   if (!data) return <div className="center-screen" role="status">Connecting to BIOS…</div>;
-  return <Workspace route={route} data={data} run={run} busy={busy} getToken={getNetworkToken} signOutLab={labSession ? clearLabSession : undefined} />;
+  return <Workspace route={route} data={data} run={run} busy={busy} getToken={getNetworkToken} signOutLab={labSession ? clearLabSession : undefined} email={email} />;
 }
 
 function AccountSetup() {
@@ -235,10 +239,10 @@ function Brand({ href = "/" }: { href?: string }) {
 type WorkspaceProps = {
   route: string; data?: Snapshot; run: RunNetwork; busy: boolean; demo?: boolean; issue?: string; connectionLost?: boolean;
   change?: (p: Profile) => void; getToken?: () => Promise<string | null>;
-  signOutLab?: () => Promise<void>;
+  signOutLab?: () => Promise<void>; email?: string;
 };
 
-function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo = false, issue, connectionLost }: WorkspaceProps) {
+function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo = false, issue, connectionLost, email }: WorkspaceProps) {
   const [modal, setModal] = useState<'workspace' | 'notifications' | 'privacy' | null>(null);
   const [menu, setMenu] = useState(false);
   const provider = data?.account.role === 'provider' || (!data && route.startsWith('provider/'));
@@ -323,6 +327,7 @@ function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo 
     {menu && <div className="menu-scrim" aria-hidden="true" onClick={closeNavigation} />}
     <div className={`workspace ${route === 'overview' && !provider ? 'workspace-overview' : ''}`}>
       <main id="main-content" className="main">{content}</main>
+      {data && !demo && canRunDemoDeal(email) && <DemoDeal email={email} data={data} run={run} />}
     </div>
     <nav className="mobile-nav" aria-label="Mobile navigation">
       {linkList(dockNav)}

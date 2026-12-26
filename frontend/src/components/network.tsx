@@ -132,13 +132,12 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
     <p className="campaign-meta"><span><MapPin size={14} />{campaign.region}</span><span>{campaign.interested + campaign.committed + campaign.confirmed} in the pool</span></p>
     <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} review={visibleOffers.length > 0 && <div className="flow-offers">
       {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
-    </div>} />
+    </div>} onCancel={!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final ? () => void start(async () => {
+      if (reserved) await unreserve(reserved);
+      return run({ type: 'withdraw', campaign: campaign.id }, 'Deal cancelled.');
+    }, 'Deal cancelled.') : undefined} cancelDisabled={busy || working} />
     {visibleOffers.map(offer => offer.talk && <AgentTalk key={offer.id} talk={offer.talk} lab={offer.providerName} />)}
     {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} />}
-    {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final && <button className="button secondary" disabled={busy || working} onClick={() => void start(async () => {
-      if (reserved) await unreserve(reserved);
-      return run({ type: 'withdraw', campaign: campaign.id }, 'Request withdrawn.');
-    }, 'Request withdrawn.')}>Withdraw</button>}
     <WalletStep step={step} />
   </article>;
 }
