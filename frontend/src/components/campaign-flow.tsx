@@ -51,14 +51,16 @@ export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: 
   const [current, next]: [number, ReactNode] =
     mine.status === 'Confirmed' ? [4, <>Your turn: <Link className="inline-link" href="/agreements">open Bookings</Link> to pay and get your QR code.</>]
     : mine.status === 'Committed' ? [3, missing ? `Waiting for ${missing} more member${missing > 1 ? 's' : ''} to reserve.` : `Waiting for ${offer?.providerName ?? 'the lab'} to close the group and sign.`]
-    : !offer ? [0, campaign.dealing ? 'The agents are negotiating. Nothing to do yet.' : 'Waiting for more members. Nothing to do yet.']
+    : !offer ? [0, campaign.dealing ? 'The agents are negotiating. Nothing to do yet.'
+      : campaign.interested >= 2 ? 'Waiting for a lab that can offer a group price. Nothing to do yet.' : 'Waiting for more members. Nothing to do yet.']
     : !offer.chain ? [1, `Waiting for ${offer.providerName} to publish the price. Nothing to do yet.`]
     : offer.price > mine.budget ? [2, 'This price is above your budget. Withdraw and join again to change it.']
     : [2, 'Your turn: press Review to reserve your place.'];
   return <section className="member-steps" aria-label="Your next step">
     <p><b>{next}</b></p>
     <ol>{steps.map((label, index) => <li key={label} data-state={index < current ? 'done' : index === current ? 'current' : 'later'} aria-current={index === current ? 'step' : undefined}>
-      {label}{index < current && <span className="sr-only"> (done)</span>}
+      <span>{label}</span>{index < current && <span className="sr-only"> (done)</span>}
     </li>)}</ol>
+    <small className="member-steps-now">Step {current + 1} of {steps.length} · {steps[current]}</small>
   </section>;
 }
