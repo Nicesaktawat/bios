@@ -38,20 +38,23 @@ function AgentStatus({ data, busy, run, demo, getToken }: Props) {
   </div>;
 }
 
-export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = false, clinic, region, window: preferredWindow }: Pick<Props, 'run' | 'busy' | 'account'> & {
+export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = false, clinic, joined = [] }: Pick<Props, 'run' | 'busy' | 'account'> & {
   onClose: () => void; onJoined: (selection: CampaignSelection) => void; connect?: boolean;
-  clinic?: string; region?: typeof regions[number]; window?: typeof windows[number];
+  clinic?: string; joined?: CampaignSelection[];
 }) {
   const profile = useLiveQuery(() => vault(account).questionnaires.get('profile'), [account], null);
   const [submitting, setSubmitting] = useState(false);
   const initialBudget = budgetOf(profile?.budget);
+  const [region, setRegion] = useState<typeof regions[number]>(regions[0]);
+  const [window, setWindow] = useState<typeof windows[number]>(windows[0]);
+  const already = joined.some(item => item.region === region && item.window === window);
   const description = `${connect ? 'BIOS will connect your network agent. ' : ''}Your agent uses your location, availability and budget to negotiate a quote.`;
   return <Modal title="Join a campaign" description={description} onClose={() => { if (!submitting) onClose(); }}>
     <form className="fields" key={initialBudget} onSubmit={async event => {
       event.preventDefault();
-      if (busy || submitting) return;
+      if (busy || submitting || already) return;
       const fields = new FormData(event.currentTarget);
-      const selection = { region: fields.get('region') as typeof regions[number], window: fields.get('window') as typeof windows[number] };
+      const selection = { region, window };
       setSubmitting(true);
       try {
         if (connect && !await run({ type: 'connect' }, 'Agent connected.')) return;
@@ -60,10 +63,11 @@ export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = 
         if (success) onJoined(selection);
       } finally { setSubmitting(false); }
     }}>
-      <label>Location<select name="region" defaultValue={region}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Availability<select name="window" defaultValue={preferredWindow}>{windows.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>Location<select name="region" value={region} onChange={event => setRegion(event.target.value as typeof region)}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>Availability<select name="window" value={window} onChange={event => setWindow(event.target.value as typeof window)}>{windows.map(value => <option key={value}>{value}</option>)}</select></label>
       <label>Budget (USDC)<input required type="number" name="budget" min="0.01" max={MAX_PRICE} step="0.01" defaultValue={initialBudget} /></label>
-      <button type="submit" className="button primary" disabled={busy || submitting}>{connect ? 'Connect and join' : 'Approve and join'}</button>
+      {already && <p role="status">You are already in this group. Close this window to see it, or choose another location or time.</p>}
+      <button type="submit" className="button primary" disabled={busy || submitting || already}>{connect ? 'Connect and join' : 'Approve and join'}</button>
     </form>
   </Modal>;
 }
@@ -156,7 +160,7 @@ export function Campaigns(props: Props) {
         {item.region} · {item.window}
       </button>)}</div>}
     {campaign ? <CampaignCard key={campaign.id} campaign={campaign} {...props} /> : <div className="panel content-panel"><CampaignFlow /></div>}
-    {join && <JoinCampaign account={props.account} run={props.run} busy={props.busy} onClose={() => setJoin(false)} onJoined={selection => { setSelected(selection); setJoin(false); }} />}
+    {join && <JoinCampaign account={props.account} run={props.run} busy={props.busy} joined={campaigns.filter(item => item.mine && item.closesAt > Date.now())} onClose={() => setJoin(false)} onJoined={selection => { setSelected(selection); setJoin(false); }} />}
   </>;
 }
 

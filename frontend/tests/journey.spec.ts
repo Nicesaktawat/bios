@@ -130,6 +130,14 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await expect(campaign(provider).getByText('Waiting for the group')).toBeVisible();
   await go(member, '/campaigns');
   await join(partner);
+  await expect(partner.getByRole('dialog')).toHaveCount(0);
+  await click(partner, 'Join campaign');
+  await expect(partner.getByText('You are already in this group.')).toBeVisible();
+  await expect(partner.getByRole('button', { name: 'Approve and join' })).toBeDisabled();
+  await partner.getByLabel('Availability').selectOption({ index: 1 });
+  await expect(partner.getByRole('button', { name: 'Approve and join' })).toBeEnabled();
+  await partner.keyboard.press('Escape');
+  await expect(partner.getByRole('dialog')).toHaveCount(0);
   await expect.poll(async () => (await (await partner.request.get('/api/bios/state')).json()).network.campaigns.find((item: { mine?: object }) => item.mine)?.mine.budget).toBe(150000);
   await expect(campaign(member).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(partner).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
