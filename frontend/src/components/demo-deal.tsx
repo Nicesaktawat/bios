@@ -166,7 +166,7 @@ export function DemoDeal({ email, data, run }: { email?: string; data: Snapshot;
       () => latest.current,
       snapshot => Boolean(liveOffer(plannedCampaign(snapshot.network, region, window), clinic.id)),
       180000,
-        'The agents did not return a group price. Keep the other demo account open.',
+      'The agents did not return a group price. Another member still needs to join.',
     );
     await sleep(4000);
 
