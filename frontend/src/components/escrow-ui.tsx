@@ -40,7 +40,7 @@ export function WalletStep({ step }: { step: string }) {
 }
 
 /** `undefined` while loading, `null` when nothing is in escrow yet. */
-function useAgreement(booking: Booking) {
+export function useAgreement(booking: Booking) {
   const [agreement, setAgreement] = useState<Agreement | null>();
   const [offline, setOffline] = useState(false);
   const refresh = useCallback(async () => {

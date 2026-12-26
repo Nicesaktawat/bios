@@ -281,7 +281,7 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await member.goto('/campaigns?workspace=member');
   await partner.goto('/campaigns?workspace=guest');
   await provider.goto('/provider/negotiations');
-  for (const [page] of pages) {
+  for (const page of [partner, provider]) {
     const connect = page.getByRole('button', { name: 'Connect to network' });
     await expect(page.getByRole('region', { name: 'Agent wallet' })).toBeVisible();
     if (await connect.isVisible()) await connect.click();
@@ -293,16 +293,29 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
     await click(page, 'Fund and switch on');
     await expect(page.getByRole('region', { name: 'Agent wallet' })).toContainText('Watching for the next step');
   }
-  const funding = await Promise.all(pages.map(([page]) => prompts(page)));
-  expect(funding).toEqual([2, 2, 1]);
+  expect([await prompts(partner), await prompts(provider)]).toEqual([2, 1]);
+  await click(partner, 'Join campaign');
+  await partner.getByLabel('Availability').selectOption({ index: 1 });
+  await click(partner, 'Approve and join');
+
+  // Alex only talks to the Personal Agent. Nothing happens before the approval.
   const before = await usdcOf(accounts.member);
-  for (const page of [member, partner]) {
-    await click(page, 'Join campaign');
-    await page.getByLabel('Availability').selectOption({ index: 1 });
-    await click(page, 'Approve and join');
-  }
-  await member.goto('/agreements');
+  await member.route('**/api/bios/agent', route => route.fulfill({ json: route.request().method() === 'GET' ? { external: true }
+    : { answer: 'Here is the plan.', plan: { region: null, window: 'Weekend mornings', budgetUsdc: 1.5 } } }));
+  await member.goto('/agent');
+  await member.getByRole('textbox', { name: 'Message Personal Agent' }).fill('Book me a weekend checkup, up to 1.5 USDC');
+  await click(member, 'Send message');
+  const plan = member.getByRole('article', { name: 'Booking plan' });
+  await expect(plan.getByLabel('Availability')).toHaveValue('Weekend mornings');
+  await expect(plan.getByLabel('Most I may pay (USDC)')).toHaveValue('1.5');
+  expect(await prompts(member)).toBe(0);
+  await click(member, 'Approve, handle it for me');
+  const progress = member.getByRole('article', { name: 'Request progress' });
+  await expect(progress).toContainText('is in escrow. Show your pass', { timeout: 60000 });
+  await progress.getByRole('button', { name: 'Show my QR pass' }).click();
+  await expect(member.getByText('Signed by the lab')).toBeVisible();
   await partner.goto('/agreements');
+  await member.goto('/agreements');
   for (const page of [member, partner]) await expect(page.getByRole('status', { name: 'Escrow status' }).first()).toHaveText('Paid into escrow', { timeout: 60000 });
   expect(await prompts(member)).toBe(2);
   expect(await prompts(partner)).toBe(2);
@@ -313,7 +326,7 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await click(member, 'Take money back');
   await expect(member.getByText('The money is back in your wallet.')).toBeVisible();
   const { price } = (await (await member.request.get('/api/bios/state')).json()).network.tickets[0];
-  expect(await usdcOf(accounts.member)).toBe(before + 3_000_000n - BigInt(price) * 10n);
+  expect(await usdcOf(accounts.member)).toBe(before - BigInt(price) * 10n);
   await second.close();
   await third.close();
 });

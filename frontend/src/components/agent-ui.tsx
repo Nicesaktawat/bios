@@ -14,8 +14,8 @@ import { MAX_PRICE, money, PRICE_UNITS, toPrice } from './ui';
 
 type Props = { data: NetworkView; provider: boolean; account: string; run: (command: NetworkCommand, success?: string) => Promise<boolean> };
 const RETRY = 15000;
-const useAgentStatus = create<{ now: string; issue: string }>(() => ({ now: '', issue: '' }));
-const useAgentWallet = (account: string) => useLiveQuery(() => agentStore(account).get(chainId), [account]);
+export const useAgentStatus = create<{ now: string; issue: string }>(() => ({ now: '', issue: '' }));
+export const useAgentWallet = (account: string) => useLiveQuery(() => agentStore(account).get(chainId), [account]);
 
 /** Works on every page while BIOS is open: one task at a time, and only in one tab. */
 export function AgentRunner({ data, provider, account, run }: Props) {
@@ -106,7 +106,7 @@ export function AgentTalk({ talk, lab }: { talk: Talk[]; lab: string }) {
   return <section className="agent-talk" aria-label="How the agents agreed">
     <h3>How the agents agreed</h3>
     <ol>{talk.map((line, index) => <li key={index} data-role={line.role} style={{ animationDelay: `${index * 0.35}s` }}>
-      <small>{line.role === 'provider' ? `${lab} agent` : 'Group agent'}</small>
+      <small>{line.role === 'provider' ? `${lab} agent · sells for the lab` : 'Group agent · buys for the members'}</small>
       <p>{line.text}</p><b>{money(line.price)}</b>
     </li>)}</ol>
   </section>;

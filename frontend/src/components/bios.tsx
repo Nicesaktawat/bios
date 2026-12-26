@@ -293,7 +293,7 @@ function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo 
     switch (route) {
       case 'overview': content = <Overview key={data?.account.id ?? 'loading'} data={data} demo={demo} busy={busy} run={run} />; break;
       case 'health': content = <Health key={account!.id} account={account!.id} data={data} />; break;
-      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} getToken={getToken} />; break;
+      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} run={run} getToken={getToken} />; break;
       case 'campaigns': case 'collective': case 'marketplace': case 'wallet': case 'provider/negotiations':
         content = network && <Campaigns key={account?.id} {...network} />; break;
       case 'agreements': case 'provider/agreements': case 'provider/fulfillment': case 'disputes': case 'provider/disputes':

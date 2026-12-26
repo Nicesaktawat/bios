@@ -387,6 +387,9 @@ input[type=checkbox] { accent-color: var(--accent); flex: 0 0 auto; width: 16px;
 .offer-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(60px, 1fr) auto; align-items: center; gap: 7px; padding: 9px 0; }
 .offer-row + .offer-row { border-top: 1px solid var(--line); }
 .agent-wallet { padding: 0; }
+.plan-card, .deal-progress { display: grid; gap: 8px; width: 90%; }
+.deal-progress summary { cursor: pointer; }
+.deal-progress > .button { justify-self: start; }
 .agent-talk h3 { font-size: 13px; margin: 0 0 8px; }
 .agent-talk ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .agent-talk li { max-width: 82%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; animation: talk-in .3s ease both; }
