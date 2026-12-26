@@ -170,6 +170,11 @@ export const longevityTreasuryAbi = [
             "internalType": "uint32"
           },
           {
+            "name": "uncommitBy",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
             "name": "closesAt",
             "type": "uint64",
             "internalType": "uint64"
@@ -341,6 +346,11 @@ export const longevityTreasuryAbi = [
                 "name": "capacity",
                 "type": "uint32",
                 "internalType": "uint32"
+              },
+              {
+                "name": "uncommitBy",
+                "type": "uint64",
+                "internalType": "uint64"
               },
               {
                 "name": "closesAt",
@@ -709,6 +719,11 @@ export const longevityTreasuryAbi = [
             "internalType": "uint32"
           },
           {
+            "name": "uncommitBy",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
             "name": "closesAt",
             "type": "uint64",
             "internalType": "uint64"
@@ -874,6 +889,11 @@ export const longevityTreasuryAbi = [
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "UncommitDeadlinePassed",
+    "inputs": []
   },
   {
     "type": "error",

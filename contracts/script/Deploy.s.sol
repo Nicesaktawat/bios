@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Script} from "forge-std/Script.sol";
+import {ArbitrumSepolia} from "./ArbitrumSepolia.sol";
 import {LongevityTreasury} from "../src/LongevityTreasury.sol";
 import {ServiceEscrow} from "../src/ServiceEscrow.sol";
 import {IArbitratorV2, IDisputeTemplateRegistry, IEvidenceModule} from "../src/interfaces/IKleros.sol";
@@ -22,11 +23,11 @@ contract Deploy is Script {
         if (block.chainid == 31337) {
             usdc = address(new MockUSDC());
             arbitrator = registry = evidence = address(new MockKleros());
-        } else if (block.chainid == 421614) {
-            usdc = 0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d;
-            arbitrator = 0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479;
-            registry = 0xe763d31Cb096B4bc7294012B78FC7F148324ebcb;
-            evidence = 0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397;
+        } else if (block.chainid == ArbitrumSepolia.CHAIN_ID) {
+            usdc = ArbitrumSepolia.USDC;
+            arbitrator = ArbitrumSepolia.KLEROS;
+            registry = ArbitrumSepolia.TEMPLATE_REGISTRY;
+            evidence = ArbitrumSepolia.EVIDENCE_MODULE;
         } else {
             revert("testnet only");
         }

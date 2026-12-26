@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {ArbitrumSepolia} from "../../script/ArbitrumSepolia.sol";
 import {LongevityTreasury} from "../../src/LongevityTreasury.sol";
 import {ServiceEscrow} from "../../src/ServiceEscrow.sol";
 import {ILongevityTreasury as T} from "../../src/interfaces/ILongevityTreasury.sol";
@@ -11,10 +12,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /// Runs against real KlerosCore and Circle USDC on a local fork. Sends nothing to the network.
 contract KlerosForkTest is Test {
-    address constant KLEROS = 0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479;
-    address constant REGISTRY = 0xe763d31Cb096B4bc7294012B78FC7F148324ebcb;
-    address constant EVIDENCE = 0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397;
-    IERC20 constant USDC = IERC20(0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d);
+    address constant KLEROS = ArbitrumSepolia.KLEROS;
+    address constant REGISTRY = ArbitrumSepolia.TEMPLATE_REGISTRY;
+    address constant EVIDENCE = ArbitrumSepolia.EVIDENCE_MODULE;
+    IERC20 constant USDC = IERC20(ArbitrumSepolia.USDC);
 
     address alice = makeAddr("alice");
     address platform = makeAddr("platform");

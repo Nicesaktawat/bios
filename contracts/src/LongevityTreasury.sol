@@ -70,12 +70,12 @@ contract LongevityTreasury is ILongevityTreasury, ReentrancyGuard {
             tiers == 0 || tiers > MAX_TIERS || tiers != input.tierPrices.length || input.tierMinCounts[0] != 1
                 || input.tierPrices[tiers - 1] == 0 || input.minCommitments == 0
                 || input.minCommitments > input.capacity || input.closesAt <= block.timestamp
-                || input.bookBy <= input.closesAt
+                || input.uncommitBy > input.closesAt || input.bookBy <= input.closesAt
         ) revert InvalidOffer();
         for (uint256 i = 1; i < tiers; i++) {
-            if (
-                input.tierMinCounts[i] <= input.tierMinCounts[i - 1] || input.tierPrices[i] > input.tierPrices[i - 1]
-            ) revert InvalidOffer();
+            if (input.tierMinCounts[i] <= input.tierMinCounts[i - 1] || input.tierPrices[i] > input.tierPrices[i - 1]) {
+                revert InvalidOffer();
+            }
         }
 
         offerId = ++offerCount;
@@ -129,6 +129,7 @@ contract LongevityTreasury is ILongevityTreasury, ReentrancyGuard {
         if (c.member != msg.sender) revert WrongMember();
         Offer storage offer = offers[c.offerId];
         _requireOpen(offer);
+        if (block.timestamp > offer.input.uncommitBy) revert UncommitDeadlinePassed();
         _endCommitment(commitmentId, c, CommitmentStatus.Released, 0);
         emit Uncommitted(commitmentId, c.offerId, msg.sender, --offer.count);
     }

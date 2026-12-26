@@ -18,7 +18,10 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
     uint16 public constant FEE_BPS = 500;
     uint32 public constant MIN_REVIEW_WINDOW = 1 hours; // so the member always has time to dispute
     uint32 public constant MAX_REVIEW_WINDOW = 30 days;
-    uint256 public constant RULING_CHOICES = 3; // 1 refund, 2 pay the provider, 3 split. 0 = jurors refused, also split
+    // Same ids as contracts/kleros/dispute-template.json. 3 splits, and so does 0 (jurors refused).
+    uint256 private constant RULING_REFUND = 1;
+    uint256 private constant RULING_PAY_PROVIDER = 2;
+    uint256 public constant RULING_CHOICES = 3;
 
     bytes32 public constant TERMS_TYPEHASH = keccak256(
         "Terms(bytes32 agreementId,address member,address provider,uint256 commitmentId,uint256 price,uint16 feeBps,uint64 quoteExpiry,uint64 cancelBy,uint64 deliverBy,uint32 reviewWindow,bytes32 termsCommitment)"
@@ -42,6 +45,7 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
     bytes public arbitratorExtraData;
 
     mapping(bytes32 agreementId => Agreement) private agreements;
+    mapping(bytes32 agreementId => SettlementProposal) private proposals;
     mapping(uint256 disputeId => bytes32) public agreementOfDispute;
 
     constructor(ILongevityTreasury treasury_, address platform_, KlerosConfig memory kleros)
@@ -148,6 +152,25 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
         _close(id, a, Status.Refunded, a.price);
     }
 
+    // -------------------------------------------------------- agreed settlement
+
+    function proposeSettlement(bytes32 id, uint256 toMember) external {
+        Agreement storage a = agreements[id];
+        _requireCanSettle(a);
+        if (toMember > a.price) revert InvalidSettlement();
+        proposals[id] = SettlementProposal(msg.sender, toMember);
+        emit SettlementProposed(id, msg.sender, toMember);
+    }
+
+    function acceptSettlement(bytes32 id, uint256 toMember) external nonReentrant {
+        Agreement storage a = agreements[id];
+        _requireCanSettle(a);
+        SettlementProposal memory p = proposals[id];
+        if (p.by == address(0) || p.by == msg.sender || p.toMember != toMember) revert InvalidSettlement();
+        Status status = toMember == a.price ? Status.Refunded : toMember == 0 ? Status.Settled : Status.SplitSettlement;
+        _close(id, a, status, toMember);
+    }
+
     // ---------------------------------------------------------------- disputes
 
     function dispute(bytes32 id, string calldata evidenceURI) external payable nonReentrant {
@@ -175,11 +198,12 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
         if (id == bytes32(0)) revert UnknownDispute();
         if (ruling > RULING_CHOICES) revert InvalidRuling();
         Agreement storage a = agreements[id];
-        _requireStatus(a, Status.Disputed);
-
         emit Ruling(arbitrator, disputeId, ruling);
-        if (ruling == 1) _close(id, a, Status.Refunded, a.price);
-        else if (ruling == 2) _close(id, a, Status.Settled, 0);
+        // Both sides settled while the court was deciding: the money has already moved.
+        if (a.status != Status.Disputed) return;
+
+        if (ruling == RULING_REFUND) _close(id, a, Status.Refunded, a.price);
+        else if (ruling == RULING_PAY_PROVIDER) _close(id, a, Status.Settled, 0);
         else _close(id, a, Status.SplitSettlement, a.price / 2);
     }
 
@@ -187,6 +211,10 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
 
     function getAgreement(bytes32 id) external view returns (Agreement memory) {
         return agreements[id];
+    }
+
+    function getSettlementProposal(bytes32 id) external view returns (SettlementProposal memory) {
+        return proposals[id];
     }
 
     function disputeFee() public view returns (uint256) {
@@ -202,6 +230,12 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
 
     function _requireStatus(Agreement storage a, Status expected) private view {
         if (a.status != expected) revert WrongStatus(a.status);
+    }
+
+    function _requireCanSettle(Agreement storage a) private view {
+        if (msg.sender != a.member && msg.sender != a.provider) revert NotAllowed();
+        Status s = a.status;
+        if (s != Status.InProgress && s != Status.EvidenceSubmitted && s != Status.Disputed) revert WrongStatus(s);
     }
 
     /// @dev Pays out the full price once. The platform fee applies only to the provider's part.

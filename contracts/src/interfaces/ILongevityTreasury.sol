@@ -23,6 +23,7 @@ interface ILongevityTreasury {
         uint256[] tierPrices; // never increasing
         uint32 minCommitments; // offer fails below this
         uint32 capacity;
+        uint64 uncommitBy; // commitments are final after this, at most `closesAt`
         uint64 closesAt;
         uint64 bookBy; // unused commitments can be released after this
         bytes32 serviceRef;
@@ -63,6 +64,7 @@ interface ILongevityTreasury {
     error InvalidOffer();
     error OfferNotOpen();
     error OfferNotActive();
+    error UncommitDeadlinePassed();
     error OfferFull();
     error CannotCloseYet();
     error AlreadyCommitted();
@@ -83,7 +85,7 @@ interface ILongevityTreasury {
     function withdraw(uint256 amount) external;
     /// @notice Reserves the highest tier price from the caller's available balance.
     function commit(uint256 offerId) external returns (uint256 commitmentId);
-    /// @notice Only while the offer is open and before `closesAt`.
+    /// @notice Only while the offer is open and up to its `uncommitBy`.
     function uncommit(uint256 commitmentId) external;
 
     // Provider

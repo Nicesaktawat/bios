@@ -4,6 +4,7 @@
 //   bun packages/protocol/src/chain/scripts/testnet.ts disputed   open one real Kleros dispute
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
+import { TESTNET_CHAIN_ID } from "../index.ts";
 import { journey } from "./journey.ts";
 
 const root = new URL("../../../../../", import.meta.url);
@@ -22,7 +23,7 @@ if (command === "wallets") {
   const env = Object.fromEntries((await keysFile.text()).split("\n").filter((l) => /^\w+=/.test(l)).map((l) => l.split("=") as [string, string]));
   const account = (name: string) => privateKeyToAccount(env[name] as Hex);
   const j = journey({
-    chainId: 421614,
+    chainId: TESTNET_CHAIN_ID,
     rpcUrl: process.env.ARBITRUM_SEPOLIA_RPC_URL,
     lab: account("LAB_KEY"),
     members: [1, 2, 3, 4, 5].map((i) => account(`MEMBER_${i}_KEY`)),

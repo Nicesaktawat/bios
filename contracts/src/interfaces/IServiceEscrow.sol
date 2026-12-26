@@ -46,6 +46,11 @@ interface IServiceEscrow {
         uint256 disputeId; // meaningful only once disputed
     }
 
+    struct SettlementProposal {
+        address by; // zero when nobody has proposed
+        uint256 toMember;
+    }
+
     event AgreementOpened(
         bytes32 indexed agreementId,
         address indexed member,
@@ -57,6 +62,7 @@ interface IServiceEscrow {
     event ServiceStarted(bytes32 indexed agreementId);
     event EvidenceCommitted(bytes32 indexed agreementId, bytes32 evidenceCommitment, uint64 reviewEndsAt);
     event DisputeOpened(bytes32 indexed agreementId, uint256 indexed disputeId);
+    event SettlementProposed(bytes32 indexed agreementId, address indexed by, uint256 toMember);
     /// @notice Emitted once, when an agreement ends. Amounts always add up to the agreed price.
     event AgreementClosed(
         bytes32 indexed agreementId, Status status, uint256 toMember, uint256 toProvider, uint256 platformFee
@@ -74,6 +80,7 @@ interface IServiceEscrow {
     error DeadlinePassed();
     error TooEarly();
     error WrongArbitrationFee(uint256 required);
+    error InvalidSettlement();
     error UnknownDispute();
     error InvalidRuling();
     error ZeroAddress();
@@ -88,6 +95,13 @@ interface IServiceEscrow {
     // Member (Funded, up to `cancelBy`) or provider (any time before settlement or dispute)
     function cancel(bytes32 agreementId) external;
 
+    // Member or provider, from the start of work until settlement, also while a dispute waits for its ruling.
+    /// @notice Offers to end the agreement with `toMember` refunded and the rest paid to the provider.
+    /// A new proposal from either side replaces the old one. Proposing does not extend the review window.
+    function proposeSettlement(bytes32 agreementId, uint256 toMember) external;
+    /// @notice Accepts the other side's proposal. `toMember` must match it, so it cannot change under the caller.
+    function acceptSettlement(bytes32 agreementId, uint256 toMember) external;
+
     // Provider
     function start(bytes32 agreementId) external;
     function submitEvidence(bytes32 agreementId, bytes32 evidenceCommitment) external;
@@ -99,6 +113,7 @@ interface IServiceEscrow {
     // Views
     function FEE_BPS() external view returns (uint16);
     function getAgreement(bytes32 agreementId) external view returns (Agreement memory);
+    function getSettlementProposal(bytes32 agreementId) external view returns (SettlementProposal memory);
     function agreementOfDispute(uint256 disputeId) external view returns (bytes32);
     function disputeFee() external view returns (uint256);
     /// @notice The EIP-712 digest the provider signs.

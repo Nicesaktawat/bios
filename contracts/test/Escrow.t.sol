@@ -353,8 +353,89 @@ contract EscrowTest is Base {
         vm.expectRevert(E.UnknownDispute.selector);
         escrow.rule(d + 1, 1);
         kleros.giveRuling(d, 1);
-        expectStatusError(E.Status.Refunded);
-        kleros.giveRuling(d, 2);
+        kleros.giveRuling(d, 2); // a second ruling moves nothing
+        assertStatus(E.Status.Refunded);
+        assertPayout(T5, 0, 0);
+    }
+
+    // agreed settlement
+
+    function settle(address proposer, address accepter, uint256 toMember) internal {
+        vm.prank(proposer);
+        escrow.proposeSettlement(id, toMember);
+        vm.prank(accepter);
+        escrow.acceptSettlement(id, toMember);
+    }
+
+    function test_settle_partialRefundBeforeDispute() public {
+        deliverIt();
+        settle(lab, alice, 0.3e6);
+        assertStatus(E.Status.SplitSettlement);
+        assertPayout(0.3e6, 0.95e6, 0.05e6);
+    }
+
+    function test_settle_fullAmounts() public {
+        startIt();
+        uint256 snap = vm.snapshotState();
+        settle(alice, lab, T5);
+        assertStatus(E.Status.Refunded);
+        assertPayout(T5, 0, 0);
+        vm.revertToState(snap);
+        settle(alice, lab, 0);
+        assertStatus(E.Status.Settled);
+        assertPayout(0, 1.235e6, 0.065e6);
+    }
+
+    function test_settle_duringDisputeMakesRulingHarmless() public {
+        uint256 d = disputeIt();
+        settle(alice, lab, 0.3e6);
+        kleros.giveRuling(d, 1);
+        assertStatus(E.Status.SplitSettlement);
+        assertPayout(0.3e6, 0.95e6, 0.05e6);
+    }
+
+    function test_settle_needsTheOtherSidesExactProposal() public {
+        deliverIt();
+        vm.prank(alice);
+        vm.expectRevert(E.InvalidSettlement.selector); // nothing proposed
+        escrow.acceptSettlement(id, 0);
+
+        vm.startPrank(lab);
+        vm.expectRevert(E.InvalidSettlement.selector);
+        escrow.proposeSettlement(id, T5 + 1);
+        escrow.proposeSettlement(id, 0.3e6);
+        vm.expectRevert(E.InvalidSettlement.selector); // own proposal
+        escrow.acceptSettlement(id, 0.3e6);
+        escrow.proposeSettlement(id, 0.2e6); // replaces the first
+        vm.stopPrank();
+        assertEq(escrow.getSettlementProposal(id).toMember, 0.2e6);
+        assertEq(escrow.getSettlementProposal(id).by, lab);
+
+        vm.prank(alice);
+        vm.expectRevert(E.InvalidSettlement.selector);
+        escrow.acceptSettlement(id, 0.3e6);
+
+        vm.startPrank(stranger);
+        vm.expectRevert(E.NotAllowed.selector);
+        escrow.proposeSettlement(id, 0);
+        vm.expectRevert(E.NotAllowed.selector);
+        escrow.acceptSettlement(id, 0.2e6);
+    }
+
+    function test_settle_onlyWhileInProgress() public {
+        openIt();
+        vm.prank(alice);
+        expectStatusError(E.Status.Funded);
+        escrow.proposeSettlement(id, 0);
+        vm.startPrank(lab);
+        escrow.start(id);
+        escrow.submitEvidence(id, 0);
+        escrow.proposeSettlement(id, 0.3e6);
+        vm.stopPrank();
+        vm.startPrank(alice);
+        escrow.accept(id);
+        expectStatusError(E.Status.Settled);
+        escrow.acceptSettlement(id, 0.3e6);
     }
 
     // wrong caller and wrong state, everywhere

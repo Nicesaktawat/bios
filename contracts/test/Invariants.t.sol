@@ -130,6 +130,22 @@ contract Handler is Base {
         }
     }
 
+    /// Both sides agree on a split, possibly while a dispute is open. The judge may still rule afterwards.
+    function settle(uint256 a, uint256 toMember, bool memberProposes) external {
+        bytes32 id = agreementIds[a % agreementIds.length];
+        E.Agreement memory g = escrow.getAgreement(id);
+        toMember = bound(toMember, 0, g.price);
+        vm.prank(memberProposes ? g.member : lab);
+        escrow.proposeSettlement(id, toMember);
+        vm.prank(memberProposes ? lab : g.member);
+        escrow.acceptSettlement(id, toMember);
+        done["settle"]++;
+        if (g.status == E.Status.Disputed) {
+            vm.prank(kleros.judge());
+            kleros.giveRuling(g.disputeId, toMember % 4);
+        }
+    }
+
     function timeout(uint256 a, bool expired) external {
         bytes32 id = agreementIds[a % agreementIds.length];
         if (expired) escrow.refundExpired(id);
@@ -179,7 +195,7 @@ contract InvariantsTest is Base {
     function setUp() public override {
         h = new Handler();
         h.init();
-        bytes4[] memory s = new bytes4[](12);
+        bytes4[] memory s = new bytes4[](13);
         s[0] = h.deposit.selector;
         s[1] = h.withdraw.selector;
         s[2] = h.createOffer.selector;
@@ -192,6 +208,7 @@ contract InvariantsTest is Base {
         s[9] = h.timeout.selector;
         s[10] = h.pass.selector;
         s[11] = h.advance.selector; // twice as likely
+        s[12] = h.settle.selector;
         targetContract(address(h));
         targetSelector(FuzzSelector(address(h), s));
     }
@@ -225,10 +242,12 @@ contract InvariantsTest is Base {
             h.advance(i, 1);
             h.advance(i, 1);
             h.advance(i, 1); // dispute
-            h.advance(i, i); // ruling 0..3, then 0
+            if (i < 4) h.advance(i, i); // ruling 0..3
+            else h.settle(i, 0.4e6, true); // agreed, then a late ruling
         }
         h.advance(5, 0); // member cancels
-        assertEq(h.done("rule"), 5);
+        assertEq(h.done("rule"), 4);
+        assertEq(h.done("settle"), 1);
         invariant_treasuryHoldsExactlyMemberBalances();
         invariant_reservedMatchesActiveCommitments();
         invariant_escrowHoldsExactlyOpenAgreements();

@@ -133,6 +133,24 @@ export const serviceEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "acceptSettlement",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "toMember",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "agreementOfDispute",
     "inputs": [
       {
@@ -372,6 +390,37 @@ export const serviceEscrowAbi = [
   },
   {
     "type": "function",
+    "name": "getSettlementProposal",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IServiceEscrow.SettlementProposal",
+        "components": [
+          {
+            "name": "by",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "toMember",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "hashTerms",
     "inputs": [
       {
@@ -533,6 +582,24 @@ export const serviceEscrowAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "proposeSettlement",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "toMember",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -829,6 +896,31 @@ export const serviceEscrowAbi = [
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "SettlementProposed",
+    "inputs": [
+      {
+        "name": "agreementId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "by",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "toMember",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "AgreementExists",
     "inputs": []
@@ -846,6 +938,11 @@ export const serviceEscrowAbi = [
   {
     "type": "error",
     "name": "InvalidRuling",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidSettlement",
     "inputs": []
   },
   {

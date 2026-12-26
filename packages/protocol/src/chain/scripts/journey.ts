@@ -1,11 +1,15 @@
 // The money side of the demo: one normal and one disputed booking. Lab reports here are random bytes, not health data.
 // `bun run chain:journey` runs it against a running local chain.
-import { createWalletClient, http, parseEventLogs, toHex, type Account, type Hex, type PublicClient } from "viem";
-import { FEE_BPS, chainReads, chains, createChainClient, getDeployment, isSimulatedCourt, labActions, longevityTreasuryAbi, memberIntents, mockKlerosAbi, newAgreementId, newSalt, saltedCommitment, type SupportedChainId, type Terms, type TxIntent } from "../index.ts";
+import { createWalletClient, erc20Abi, formatUnits, http, parseEventLogs, toHex, type Account, type Hex, type PublicClient } from "viem";
+import { FEE_BPS, LOCAL_CHAIN_ID, RULINGS, chainReads, chains, createChainClient, getDeployment, isSimulatedCourt, labActions, longevityTreasuryAbi, memberIntents, mockKlerosAbi, newAgreementId, newSalt, saltedCommitment, waitForSuccess, type SupportedChainId, type Terms, type TxIntent } from "../index.ts";
 import { localAccounts } from "./local-chain.ts";
 
 const TIERS = { tierMinCounts: [1, 5, 10], tierPrices: [1_500000n, 1_300000n, 1_100000n] };
 const TOP = TIERS.tierPrices[0]!;
+// Seconds after the offer is created. Short, so scripted members get their reservations back soon.
+const UNCOMMIT_BY = 300n;
+const CLOSES_AT = 600n;
+const BOOK_BY = 900n;
 
 export type JourneyOptions = {
   chainId: SupportedChainId;
@@ -28,27 +32,56 @@ export function journey({ chainId, rpcUrl, lab, members, log = console.log }: Jo
   /** Stands in for the member's browser wallet. */
   async function send(member: Account, intent: TxIntent) {
     const hash = await wallet(member).sendTransaction({ to: intent.to, data: intent.data, value: BigInt(intent.value) });
-    const receipt = await client.waitForTransactionReceipt({ hash });
-    if (receipt.status !== "success") throw new Error(`Reverted: ${intent.summary}`);
+    const receipt = await waitForSuccess(client, hash, intent.summary);
     log(`  ${intent.summary}  ${hash}`);
     return receipt;
   }
 
-  /** Deposits only what is missing, so the script can be run again without new funds. */
-  async function commit(member: Account, offerId: bigint) {
-    const { available } = await reads.balances(member.address);
-    if (available < TOP) {
-      await send(member, intents.approveDeposit(TOP - available));
-      await send(member, intents.deposit(TOP - available));
+  /** Frees what earlier runs reserved but never booked, once those offers failed or their booking deadline passed. */
+  async function reclaim(member: Account) {
+    const { timestamp } = await client.getBlock();
+    for (let offerId = await reads.offerCount(); offerId > 0n; offerId--) {
+      const commitmentId = await reads.activeCommitment(offerId, member.address);
+      if (!commitmentId) continue;
+      let offer = await reads.offer(offerId);
+      if (offer.status === "Open" && timestamp >= offer.input.closesAt) {
+        await send(member, intents.closeOffer(offerId));
+        offer = await reads.offer(offerId);
+      }
+      if (offer.status === "Failed" || (offer.status === "Active" && timestamp > offer.input.bookBy)) {
+        await send(member, intents.releaseCommitment(commitmentId));
+      }
     }
-    const receipt = await send(member, intents.commit(offerId, TOP));
+  }
+
+  /**
+   * Reuses old reservations first, then deposits only what is missing. Scripted members never spend, so they can repeat
+   * a run once BOOK_BY has passed. The demo member really pays each time and needs new test USDC eventually.
+   */
+  async function commit(member: Account, offerId: bigint) {
+    let { available } = await reads.balances(member.address);
+    if (available < TOP) {
+      await reclaim(member);
+      ({ available } = await reads.balances(member.address));
+    }
+    if (available < TOP) {
+      const missing = TOP - available;
+      const wallet = await client.readContract({ address: getDeployment(chainId).usdc, abi: erc20Abi, functionName: "balanceOf", args: [member.address] });
+      if (wallet < missing) {
+        throw new Error(`${member.address} needs ${formatUnits(missing - wallet, 6)} more test USDC. Reservations from the last run come back ${BOOK_BY / 60n} minutes after it started.`);
+      }
+      await send(member, intents.approveDeposit(missing));
+      await send(member, intents.deposit(missing));
+    }
+    const { input } = await reads.offer(offerId);
+    const receipt = await send(member, intents.commit(offerId, TOP, input.uncommitBy));
     return parseEventLogs({ abi: longevityTreasuryAbi, logs: receipt.logs, eventName: "Committed" })[0]!.args.commitmentId;
   }
 
   async function createOffer(minCommitments: number) {
     const { timestamp } = await client.getBlock();
     const { offerId } = await labDo.createOffer({
-      ...TIERS, minCommitments, capacity: 20, closesAt: timestamp + 3600n, bookBy: timestamp + 7200n, serviceRef: newSalt(),
+      ...TIERS, minCommitments, capacity: 20, uncommitBy: timestamp + UNCOMMIT_BY, closesAt: timestamp + CLOSES_AT, bookBy: timestamp + BOOK_BY, serviceRef: newSalt(),
     });
     return offerId;
   }
@@ -109,14 +142,14 @@ export function journey({ chainId, rpcUrl, lab, members, log = console.log }: Jo
       const hash = await wallet(localAccounts.deployer).writeContract({
         address: getDeployment(chainId).kleros, abi: mockKlerosAbi, functionName: "giveRuling", args: [disputeId, BigInt(ruling)],
       });
-      await client.waitForTransactionReceipt({ hash });
-      log(`  Simulated ruling: ${["refused", "refund", "pay the lab", "split"][ruling]}`);
+      await waitForSuccess(client, hash);
+      log(`  Simulated ruling: ${RULINGS[ruling]}`);
     },
   };
 }
 
 if (import.meta.main) {
-  const j = journey({ chainId: 31337, rpcUrl: "http://127.0.0.1:8545", lab: localAccounts.lab, members: localAccounts.members });
+  const j = journey({ chainId: LOCAL_CHAIN_ID, rpcUrl: "http://127.0.0.1:8545", lab: localAccounts.lab, members: localAccounts.members });
   const normal = await j.normal();
   console.log(`  ${(await j.reads.agreement(normal.agreementId)).status}`);
   const disputed = await j.disputed();

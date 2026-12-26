@@ -57,6 +57,7 @@ abstract contract Base is Test {
         (o.tierPrices[0], o.tierPrices[1], o.tierPrices[2]) = (T1, T5, T10);
         o.minCommitments = min;
         o.capacity = capacity;
+        o.uncommitBy = uint64(block.timestamp + 12 hours);
         o.closesAt = uint64(block.timestamp + 1 days);
         o.bookBy = uint64(block.timestamp + 2 days);
         o.serviceRef = bytes32(uint256(0x5e));

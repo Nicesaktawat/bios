@@ -104,6 +104,9 @@ contract TreasuryTest is Base {
         o.bookBy = o.closesAt;
         expectInvalid(o);
         o = offerInput(5, 20);
+        o.uncommitBy = o.closesAt + 1;
+        expectInvalid(o);
+        o = offerInput(5, 20);
         o.tierMinCounts = new uint32[](0);
         o.tierPrices = new uint256[](0);
         expectInvalid(o);
@@ -191,6 +194,20 @@ contract TreasuryTest is Base {
         treasury.uncommit(id);
         assertEq(treasury.commit(offerId), id + 1);
         assertEq(treasury.getOffer(offerId).count, 1);
+    }
+
+    function test_commitmentsAreFinalAfterUncommitBy() public {
+        uint256 offerId = newOffer(5, 20);
+        uint256 id = commitMany(offerId, 5);
+        vm.warp(treasury.getOffer(offerId).input.uncommitBy + 1);
+        vm.prank(alice);
+        vm.expectRevert(T.UncommitDeadlinePassed.selector);
+        treasury.uncommit(id);
+
+        vm.warp(treasury.getOffer(offerId).input.uncommitBy);
+        vm.prank(alice);
+        treasury.uncommit(id);
+        assertEq(treasury.getOffer(offerId).count, 4);
     }
 
     function test_noCommitOrUncommitAfterDeadlineOrClose() public {

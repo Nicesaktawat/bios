@@ -77,6 +77,32 @@ test("a member can close an abandoned offer and get the reservation back", async
   expect(await j.reads.balances(alice)).toEqual({ available: before.available + 1_500000n, reserved: before.reserved - 1_500000n });
 }, 30_000);
 
+test("both sides can agree on a partial refund, even during a dispute", async () => {
+  const labBefore = await usdcOf(localAccounts.lab.address);
+  const { available } = await j.reads.balances(alice);
+  const { agreementId, disputeId } = await j.disputed();
+  expect(await j.reads.settlementProposal(agreementId)).toBeNull();
+  await j.labDo.proposeSettlement(agreementId, 500000n);
+  expect(await j.reads.settlementProposal(agreementId)).toEqual({ by: localAccounts.lab.address, toMember: 500000n });
+  const intent = j.intents.acceptSettlement(agreementId, 500000n, 1_500000n);
+  expect(intent.summary).toContain("0.5 test USDC comes back to your balance and 1 test USDC goes to the lab");
+  await j.send(localAccounts.members[0]!, intent);
+  await j.simulateRuling(disputeId, 1); // too late to change anything
+  expect((await j.reads.agreement(agreementId)).status).toBe("SplitSettlement");
+  expect((await usdcOf(localAccounts.lab.address)) - labBefore).toBe(950000n);
+  expect((await j.reads.balances(alice)).available).toBe((available > 1_500000n ? available - 1_500000n : 0n) + 500000n);
+}, 30_000);
+
+test("scripted members can repeat the normal journey without new money", async () => {
+  await j.normal();
+  const scripted = localAccounts.members.slice(1);
+  const wallets = () => Promise.all(scripted.map((m) => usdcOf(m.address)));
+  const before = await wallets();
+  await skipTime(901);
+  await j.normal();
+  expect(await wallets()).toEqual(before);
+}, 60_000);
+
 test("open and dispute summaries tell the member what they agree to", () => {
   const hex = `0x${"11".repeat(32)}` as const;
   const terms: Terms = {
@@ -93,10 +119,12 @@ test("open and dispute summaries tell the member what they agree to", () => {
 });
 
 test("member intents are JSON-safe and unsigned", () => {
-  const intent = memberIntents(31337).commit(1n, 1_500000n);
+  const intent = memberIntents(31337).commit(1n, 1_500000n, 4_000_000_000n);
   expect(JSON.parse(JSON.stringify(intent))).toEqual(intent);
   expect(Object.keys(intent).sort()).toEqual(["chainId", "data", "summary", "to", "value"]);
   expect(intent.summary).toContain("1.5 test USDC");
+  expect(intent.summary).toContain("until 2096-10-02 07:06 UTC");
+  expect(memberIntents(31337).commit(1n, 1_500000n, 0n).summary).toContain("You cannot withdraw this commitment");
 });
 
 test("public dispute evidence cannot carry free text", () => {
