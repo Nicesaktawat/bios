@@ -48,7 +48,7 @@ export type Agent = { id: string; owner: string; role: 'personal' | 'provider' |
 /** What the member's wallet reserved, as claimed by their browser. The lab's browser checks it on chain before signing. */
 export type Payment = { wallet: string; commitment: string; publicKey: string };
 type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; clinic?: string; payment?: Payment };
-export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; interested: number };
+export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; available: boolean };
 export type Campaign = { id: string; agent: string; serviceId: typeof service.id; region: Region; window: Window; closesAt: number; rfq: boolean };
 /** One line of the price talk between the lab's agent and the group's agent. The text never contains a number. */
 export type Talk = { role: 'provider' | 'collective'; price: number; text: string };
@@ -262,12 +262,8 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
     .map(({ member: _member, provider: _provider, ...item }) => provider && item.result ? { ...item, result: 'submitted' } : item);
   const clinics = state.policies.map(item => ({
     id: item.id, name: item.name ?? 'Clinic', standard: item.standard, threshold: item.threshold, region: item.region, windows: item.windows,
-    interested: state.demands.filter(demand => {
-      if (!activeDemand(demand, now)) return false;
-      if (demand.clinic) return demand.clinic === item.id;
-      const campaign = state.campaigns.find(entry => entry.id === demand.campaign);
-      return Boolean(campaign && fits(item, campaign));
-    }).length,
+    // Without a connected agent the clinic never answers, so a member would wait for nothing.
+    available: state.agents.some(agent => agent.owner === item.id && agent.role === 'provider' && agent.active),
   }));
   return {
     agent: agent ? { id: agent.id, role: agent.role, active: agent.active, ...(agent.registry ? { registry: agent.registry } : {}) } : null,

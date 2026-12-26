@@ -104,13 +104,16 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   expect((await (await provider.request.get('/api/bios/state')).json()).network.policy).toMatchObject({ standard: 150000, minimum: 95000 });
   await go(provider, '/provider/negotiations');
   await go(member, '/overview');
-  const suggestion = member.getByRole('article', { name: 'Longivity Lab' }).first();
+  const suggestion = member.getByRole('article', { name: 'Mitra Diagnostics' }).first();
   await expect(suggestion.getByText('Metabolic baseline panel')).toBeVisible();
   await expect(suggestion.getByText('1.50 USDC')).toBeVisible();
-  await expect(member.getByRole('article', { name: 'Northline Lab' })).toBeVisible();
-  await suggestion.getByRole('button', { name: 'Deal with Longivity Lab' }).click();
+  await expect(member.getByRole('article', { name: 'Northline Lab' })).toContainText('Not available yet');
+  await expect(member.getByRole('button', { name: 'Deal with Northline Lab' })).toBeDisabled();
+  await suggestion.getByRole('button', { name: 'Deal with Mitra Diagnostics' }).click();
   await expect(member).toHaveURL(/\/campaigns$/);
   await expect(campaign(member).getByText('Waiting for the group')).toBeVisible();
+  await go(member, '/overview');
+  await expect(suggestion).toContainText('1/2');
   await go(member, '/health');
   await expect(member.getByRole('link', { name: 'Agent is still on the deal' })).toBeVisible();
   await go(provider, '/provider/dashboard');
@@ -354,7 +357,7 @@ test('mobile dock keeps campaigns reachable', async ({ page }) => {
   await page.goto('/?workspace=member-c');
   await expect(page.getByRole('heading', { name: 'Health Overview' })).toBeVisible();
   await expect(page.getByText('Welcome back, Sam.')).toBeVisible();
-  const shortcut = page.getByRole('button', { name: 'Deal with Longivity Lab' }).first();
+  const shortcut = page.getByRole('button', { name: 'Deal with Mitra Diagnostics' }).first();
   await shortcut.scrollIntoViewIfNeeded();
   await expect(shortcut).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => {

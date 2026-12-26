@@ -166,7 +166,7 @@ describe('Collective network', () => {
     expect(() => registryPayload({ kind: 'booking', id: ticket.id }, networkView(state, other, now), registry, 'test-only-server-fixture-commitment')).toThrow('unavailable');
   });
 
-  test('counts members who selected the same clinic', () => {
+  test('says which clinics can answer, and counts a group', () => {
     const state = emptyNetwork();
     const now = Date.now();
     const invoke = (actor: Account, command: NetworkCommand, id = crypto.randomUUID()) => runNetwork(state, actor, command, id, now);
@@ -175,7 +175,10 @@ describe('Collective network', () => {
     invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows] } });
     invoke(a, { ...join, clinic: lab.id });
     invoke(b, { ...join, clinic: lab.id });
-    expect(networkView(state, a, now).clinics).toEqual([expect.objectContaining({ id: lab.id, interested: 2 })]);
+    expect(networkView(state, a, now).clinics).toEqual([expect.objectContaining({ id: lab.id, available: true })]);
+    expect(networkView(state, a, now).campaigns[0].interested).toBe(2);
+    state.agents.find(agent => agent.owner === lab.id)!.active = false;
+    expect(networkView(state, a, now).clinics[0].available).toBe(false);
     expect(networkView(state, a, now).campaigns[0].mine).toMatchObject({ clinic: lab.id, status: 'Interested' });
   });
 

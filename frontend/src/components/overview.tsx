@@ -171,48 +171,42 @@ function RoutineBalance({ logs, date }: { logs: Log[]; date: string }) {
   </div>;
 }
 
-function clinicTitle(clinic: ClinicListing, index: number) {
-  if (clinic.name === 'Longivity Lab' || clinic.name === 'Mitra Diagnostics' || /^bios demo clinic$/i.test(clinic.name) || clinic.id === 'demo-provider' || (!clinic.name && index === 0)) return 'Longivity Lab';
-  return clinic.name;
-}
-
-function ClinicDealCard({ clinic, index, campaign, busy, dealing, onDeal }: {
-  clinic: ClinicListing; index: number; campaign: ReturnType<typeof activeMemberCampaign>; busy: boolean; dealing: boolean; onDeal: () => void;
+function ClinicDealCard({ clinic, index, campaign, campaigns, busy, dealing, onDeal }: {
+  clinic: ClinicListing; index: number; campaign: ReturnType<typeof activeMemberCampaign>; campaigns: Snapshot['network']['campaigns']; busy: boolean; dealing: boolean; onDeal: () => void;
 }) {
-  const title = clinicTitle(clinic, index);
+  const title = clinic.name;
   const offer = campaign?.offered.find(item => item.provider === clinic.id);
   const price = offer?.price ?? clinic.standard;
-  const place = `${clinic.region} · ${clinic.windows[0] ?? defaultPolicy.windows[0]}`;
   const selected = campaign?.mine?.clinic === clinic.id || (!campaign?.mine?.clinic && Boolean(campaign) && index === 0);
-  const matched = clinic.interested >= 2;
-  const target = Math.max(clinic.threshold, 5);
-  const almost = clinic.interested >= target - 1 || clinic.interested / target >= 0.6;
-  const hot = matched && almost;
+  const window = selected && campaign ? campaign.window : clinic.windows[0] ?? defaultPolicy.windows[0];
+  // The same group as on the Campaigns page, so each member counts once.
+  const group = campaigns.find(item => item.closesAt > Date.now() && item.region === clinic.region && item.window === window);
+  const members = clinic.available && group ? group.interested + group.committed + group.confirmed : 0;
+  const hot = members >= clinic.threshold;
   const headingId = `suggested-clinic-${clinic.id}`;
-  const negotiating = selected && !offer;
 
   return <article className={`suggested-service ${hot ? 'is-hot' : ''}`} aria-labelledby={headingId}>
     <div className="suggested-service-copy">
-      <p className="suggested-service-kicker">{hot ? 'Hot deal' : 'Suggested clinic'}</p>
+      <p className="suggested-service-kicker">{!clinic.available ? 'Not available yet' : hot ? 'Hot deal' : 'Suggested clinic'}</p>
       <h2 id={headingId}>{title}</h2>
       <p className="suggested-service-panel">{service.title}</p>
-      <p className="suggested-service-place">{place}</p>
+      <p className="suggested-service-place">{clinic.region} · {window}</p>
     </div>
     <div className="suggested-service-deal">
       <p className="suggested-service-price"><strong>{money(price)}</strong><span>{offer ? 'Group quote' : 'List price'} · testnet demo</span></p>
-      {selected ? <Link className="button suggested-service-cta" href="/campaigns">{negotiating ? 'Agent dealing' : 'View deal'} <ArrowRight size={16} /></Link>
-        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
+      {selected ? <Link className="button suggested-service-cta" href="/campaigns">{offer ? 'View deal' : campaign?.dealing ? 'Agent dealing' : 'View group'} <ArrowRight size={16} /></Link>
+        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing || !clinic.available} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
     </div>
-    {selected && !offer && <div className="clinic-deal-orb" role="status" aria-label="Your agent is negotiating with the clinic agent"><i /></div>}
+    {selected && !offer && campaign?.dealing && <div className="clinic-deal-orb" role="status" aria-label="Your agent is negotiating with the clinic agent"><i /></div>}
     {selected && offer && <p className="agent-deal-status" role="status">Your agent returned a group price.</p>}
-    {matched && <div className="clinic-campaign" aria-label={`${title} collective campaign`}>
+    {members > 0 && <div className="clinic-campaign" aria-label={`${title} collective campaign`}>
       <div className="clinic-campaign-top">
         <p>Blood Test Collective Campaign</p>
         <span className={`clinic-campaign-badge ${hot ? 'is-hot' : ''}`}>{hot ? 'Hot deal' : 'Waiting'}</span>
       </div>
-      <p className="clinic-campaign-count"><strong>{clinic.interested}/{target}</strong><span>Interested Members</span></p>
-      <div className="clinic-campaign-bar" role="progressbar" aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(clinic.interested, target)} aria-label={`${clinic.interested} of ${target} interested members`}>
-        <i style={{ width: `${Math.min(100, clinic.interested / target * 100)}%` }} />
+      <p className="clinic-campaign-count"><strong>{members}/{clinic.threshold}</strong><span>{members === 1 ? 'member' : 'members'} · group opens at {clinic.threshold}</span></p>
+      <div className="clinic-campaign-bar" role="progressbar" aria-valuemin={0} aria-valuemax={clinic.threshold} aria-valuenow={Math.min(members, clinic.threshold)} aria-label={`${members} members, ${clinic.threshold} needed`}>
+        <i style={{ width: `${Math.min(100, members / clinic.threshold * 100)}%` }} />
       </div>
     </div>}
   </article>;
@@ -242,7 +236,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
   return <section className="clinic-deals" aria-labelledby="clinic-deals">
     <div className="section-head"><h2 id="clinic-deals">Clinic deals</h2><span>One click lets your agent negotiate</span></div>
     <div className="clinic-stack">
-      {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} busy={busy}
+      {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} campaigns={data.network.campaigns} busy={busy}
         dealing={dealing === clinic.id} onDeal={() => void deal(clinic)} />)}
       {!clinics.length && <p className="muted">No clinic has joined yet.</p>}
     </div>

@@ -52,6 +52,6 @@ export function SectionTitle({ title, detail, children }: { title: string; detai
   return <div className="page-intro"><div><h1>{title}</h1>{detail && <p>{detail}</p>}</div>{children}</div>;
 }
 
-/** False when no lab works at this place and time, so waiting for more members cannot help. */
+/** False when no connected lab works at this place and time, so waiting for more members cannot help. */
 export const hasLab = (data: Pick<NetworkView, 'clinics'>, at: { region: string; window: string }) =>
-  data.clinics.some(clinic => clinic.region === at.region && (clinic.windows as readonly string[]).includes(at.window));
+  data.clinics.some(clinic => clinic.available && clinic.region === at.region && (clinic.windows as readonly string[]).includes(at.window));
