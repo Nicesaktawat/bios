@@ -19,6 +19,7 @@
     "chain:testnet": "bun packages/protocol/src/chain/scripts/testnet.ts",
     "agents:local": "bun apps/personal-agent/dev.ts",
     "agents:demo": "bun apps/personal-agent/demo.ts",
+    "agents:sign": "bun apps/personal-agent/sign.ts",
     "chain:feed": "bun run --cwd apps/chain-feed start"
   },
   "devDependencies": {

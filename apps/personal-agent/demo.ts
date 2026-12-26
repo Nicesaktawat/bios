@@ -1,10 +1,13 @@
 // Members A, B and C against `bun run agents:local`. Shows the UI which calls to make, in order.
+//   bun run agents:demo         the whole journey
+//   bun run agents:demo setup   stops when only A is missing from the group, so A can join through MCP
 // Restart agents:local before each run. A finished run adds results to each timeline, which changes the next plan.
 import { chainReads, chains, createChainClient, memberIntents, waitForSuccess, type TxIntent } from "@plc/protocol/chain";
 import { AgentDelegation, toJson } from "@plc/protocol/messages";
 import { createWalletClient, http, type Account } from "viem";
 import { chainId, isLocal, members, rpcUrl } from "./wallets.ts";
 
+const setupOnly = process.argv[2] === "setup";
 const LAB_DEMO = "http://127.0.0.1:4011";
 const client = createChainClient(chainId, rpcUrl);
 const wallets = await members();
@@ -79,8 +82,13 @@ for (const p of people) {
   const { suggestion, offers, unavailableLabs } = await call(`${p.agent}/offers`);
   if (!suggestion) throw new Error(`${p.name} got no suggestion. ${offers.length} offers, no answer from: ${unavailableLabs.join(", ") || "none"}`);
   p.say(`asked 3 labs, picked ${suggestion.labId}:`, suggestion.why);
+  if (setupOnly && p.name === "A") continue;
   p.choice = { labId: suggestion.labId, serviceId: suggestion.serviceId };
   await p.sign(await call(`${p.agent}/commitments`, p.choice));
+}
+if (setupOnly) {
+  console.log("\nReady: 4 of 5 joined. A can now use MCP, and sign with `bun run agents:sign`.");
+  process.exit(0);
 }
 console.log("\nGroup price:", (await call(`${LAB_DEMO}/demo/offers/metabolic-basic/close`, "")).groupPrice, "\n");
 

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createLab } from "@plc/lab-agent";
 import { chainReads, chains, createChainClient, getDeployment, LOCAL_CHAIN_ID, memberIntents, mockKlerosAbi, mockUSDCAbi, type TxIntent } from "@plc/protocol/chain";
 import { localAccounts, startLocalChain } from "@plc/protocol/chain/local";
@@ -7,6 +9,7 @@ import { createWalletClient, erc20Abi, http, parseEther, toFunctionSelector, typ
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { demoLabs } from "../../lab-agent/src/catalog.ts";
 import { createPersonalAgent } from "../src/app.ts";
+import { createMcp } from "../src/mcp.ts";
 import type { Style } from "../src/negotiate.ts";
 
 // Everything here runs against the real contracts on a local Anvil. Only the court and USDC are mocks.
@@ -347,6 +350,58 @@ test("three agents pick the same lab on their own, act in parallel, and keep sep
     expect((await a.pa("GET", "/timeline")).body.records.map((r: Json) => r.value)).toEqual([a.glucose]);
   }
 }, 60_000);
+
+test("MCP: an assistant can shop and bargain, but sees no health data and cannot pay", async () => {
+  await w.passport();
+  await w.pa("POST", "/records/csv", "date,marker,value,unit\n2019-03-07,hba1c,6.4173,%");
+  await w.act("/membership", { amount: 1_500_000n });
+  const server = createMcp(async (method, path, body) => {
+    const res = await w.pa(method, path, body, { "x-plc-queue": "1" });
+    if (res.status !== 200) throw new Error(res.body.error);
+    return res.body;
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const assistant = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(a), assistant.connect(b)]);
+  const seen: string[] = [];
+  const use = async (name: string, args = {}) => {
+    const result = await assistant.callTool({ name, arguments: args });
+    const text = (result.content as { text: string }[])[0]!.text;
+    seen.push(text);
+    return result.isError ? { error: text } : JSON.parse(text) as Json;
+  };
+  /** The member approves everything that waits. */
+  const approve = async () => {
+    for (const p of (await w.pa("GET", "/pending")).body) {
+      await sign(w.member, p.intents);
+      await w.pa("DELETE", `/pending/${p.id}`);
+    }
+  };
+
+  const { offers } = await use("find_offers");
+  expect(offers[0]).toMatchObject({ ...choice, group: { joined: 0, stillNeeded: 5 } });
+  expect((await use("join_group", choice)).toSign).toHaveLength(1);
+  expect((await reads.offer(w.lab.offerId)).count).toBe(0); // prepared, not joined
+  expect((await use("negotiate", choice)).error).toContain("not fixed yet");
+  await approve();
+  await scripted(w.lab.offerId, 4);
+  await w.lab.demo("/demo/offers/metabolic-basic/close");
+
+  const deal = await use("negotiate", choice);
+  expect(deal.rounds).toHaveLength(4);
+  expect(deal.agreedPrice).toStartWith("1.24 test USDC (THB 1240");
+  expect((await use("status")).bookings[0].status).toBe("Proposed");
+  await approve();
+  const status = await use("status");
+  expect(status.bookings[0].status).toBe("Funded");
+  expect(status.waitingForSignature).toEqual([]);
+
+  for (const secret of ["6.4173", "2019-03-07", "metabolic_health", "covers", "matchesPlan", "suggestion", "your plan"]) {
+    expect(seen.join("\n")).not.toContain(secret);
+  }
+  const log = (await w.pa("GET", "/disclosures")).body.filter((x: Json) => x.recipient === "assistant");
+  expect(log).toHaveLength(5); // every answer, not the refused call
+}, 30_000);
 
 // These two move the clock, so they stay last.
 test("a group that never fills: members get their money back without the lab", async () => {

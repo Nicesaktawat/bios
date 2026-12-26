@@ -35,4 +35,15 @@ bun run agents:demo           # full journey: A and B pay, C disputes (second te
 
 Every agent and lab is its own process. Agents listen on 4101 to 4103, labs on 4001 to 4003, lab demo controls on 4011 to 4013. Negotiation uses fixed rules; no LLM is involved yet.
 
+### Talk to agent A through Claude (MCP)
+
+```bash
+bun run agents:local                                  # terminal 1
+bun run agents:demo setup                             # terminal 2: 4 of 5 members join, A is left
+claude mcp add longevity -- bun "$PWD/apps/personal-agent/src/mcp.ts"
+bun run agents:sign                                   # approve what Claude prepared, after each step
+```
+
+Four tools: `find_offers`, `join_group`, `negotiate`, `status`. MCP connects a person's assistant to their own agent. The agents themselves still talk over signed HTTP. Claude never gets lab values, the plan or reports, and it cannot sign.
+
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.

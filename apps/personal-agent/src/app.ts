@@ -65,6 +65,7 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
     CREATE TABLE IF NOT EXISTS agreements (
       id TEXT PRIMARY KEY, lab_id TEXT NOT NULL, terms TEXT NOT NULL, signature TEXT NOT NULL, readable TEXT NOT NULL,
       booking_id TEXT, ticket TEXT, report_checked TEXT);
+    CREATE TABLE IF NOT EXISTS pending (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, intents TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS disclosures (at INTEGER NOT NULL, recipient TEXT NOT NULL, request TEXT NOT NULL, fields TEXT NOT NULL);
   `);
   const outbound = createOutbound({ db, domain, agent, now, fetch: config.fetch ?? fetch });
@@ -132,6 +133,13 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
   });
   app.use(cors({ origin: config.uiOrigins ?? [] }));
   app.use(bodyLimit({ maxSize: 200_000 }));
+  // An assistant cannot sign. What it prepares waits here until the member approves it.
+  app.use(async (c, next) => {
+    await next();
+    if (c.req.header("x-plc-queue") !== "1" || c.res.status !== 200) return;
+    const { intents: list } = await c.res.clone().json() as { intents?: TxIntent[] };
+    if (list) db.query("INSERT INTO pending (at, intents) VALUES (?, ?)").run(now(), JSON.stringify(list));
+  });
   app.onError((error, c) => {
     if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
     if (error instanceof LabError) return c.json({ error: error.message }, 502);
@@ -192,6 +200,20 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
     passport();
     if (amount === 0n) return refuse(400, "Choose an amount");
     return json(c, { intents: depositIntents(amount) });
+  });
+
+  /** Records what an assistant was shown. An assistant usually runs in the cloud, so this leaves the device too. */
+  app.post("/disclosures", async (c) => {
+    const d = await body(c, z.strictObject({ request: z.string().max(100), fields: z.array(z.string().max(100)).max(50) }));
+    db.query("INSERT INTO disclosures (at, recipient, request, fields) VALUES (?, 'assistant', ?, ?)").run(now(), d.request, JSON.stringify(d.fields));
+    return json(c, { ok: true });
+  });
+
+  app.get("/pending", (c) => json(c, db.query<{ id: number; at: number; intents: string }, []>("SELECT * FROM pending ORDER BY id").all()
+    .map((p) => ({ ...p, intents: JSON.parse(p.intents) }))));
+  app.delete("/pending/:id", (c) => {
+    db.query("DELETE FROM pending WHERE id = ?").run(Number(c.req.param("id")));
+    return json(c, { ok: true });
   });
 
   /** Asks every lab what treasury members can use, then matches the answers to the plan on this machine. */
@@ -308,6 +330,16 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
       terms, readable, rounds,
       intents: [intents.open(terms, deal.signature)],
     });
+  });
+
+  app.get("/agreements", async (c) => {
+    const rows = db.query<AgreementRow, []>("SELECT * FROM agreements ORDER BY rowid").all();
+    return json(c, await Promise.all(rows.map(async (row) => {
+      const { status } = await reads.agreement(row.id);
+      const { price } = TermsMessage.parse(JSON.parse(row.terms));
+      const { title, slot } = ReadableTerms.parse(JSON.parse(row.readable));
+      return { id: row.id, labId: row.lab_id, title, slot, price, status: status === "None" ? "Proposed" : status, ticket: row.ticket };
+    })));
   });
 
   app.get("/agreements/:id", async (c) => {
