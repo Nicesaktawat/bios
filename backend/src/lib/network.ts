@@ -50,7 +50,9 @@ export type Payment = { wallet: string; commitment: string; publicKey: string };
 type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; clinic?: string; payment?: Payment };
 export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; interested: number };
 export type Campaign = { id: string; agent: string; serviceId: typeof service.id; region: Region; window: Window; closesAt: number; rfq: boolean };
-export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number; rules?: boolean; chain?: { id: string; lab: string } };
+/** One line of the price talk between the lab's agent and the group's agent. The text never contains a number. */
+export type Talk = { role: 'provider' | 'collective'; price: number; text: string };
+export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number; rules?: boolean; talk?: Talk[]; chain?: { id: string; lab: string } };
 export type Issue = { reason: typeof issueKinds[number]; evidence: typeof issueEvidence[number]; openedAt: number; response?: string; resolvedAt?: number };
 export type Booking = {
   id: string; campaign: string; offer: string; member: string; provider: string; providerName: string;
@@ -123,7 +125,7 @@ export type DealBrief = {
   capacity: number; threshold: number; groupSize: number; budgetCeiling: number; round: number;
 };
 /** `rules` marks a price that came from fixed rules because the model was unavailable. */
-export type DealResult = { campaign: string; provider: string; initial: number; counter: number; final: number; rules?: boolean };
+export type DealResult = { campaign: string; provider: string; initial: number; counter: number; final: number; rules?: boolean; talk?: Talk[] };
 
 /** A group price must be at least 5% below the list price, in whole baht. Otherwise it is not a group price. */
 export const highestGroupPrice = (standard: number) => Math.floor(standard * 0.95 / 100) * 100;
@@ -203,7 +205,7 @@ export function recordDeal(state: NetworkState, deal: DealResult, now: number) {
   state.offers.push({
     id, campaign: campaign.id, provider: policy.id, providerName: brief.providerName, price: final, standard: policy.standard,
     capacity: brief.capacity, threshold: policy.threshold, deadline: campaign.closesAt,
-    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: 2, ...(deal.rules ? { rules: true } : {}),
+    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: 2, ...(deal.rules ? { rules: true } : {}), ...(deal.talk?.length ? { talk: deal.talk.slice(0, 8) } : {}),
   });
   state.messages.push({ id, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: final });
 }

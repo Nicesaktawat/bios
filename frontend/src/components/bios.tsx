@@ -13,6 +13,7 @@ import { seedVault } from '@/lib/seed-vault';
 import { Overview } from './overview';
 import { Health, PersonalAgent } from './health';
 import { Bookings, Campaigns, Catalog, ProviderHome, type RunNetwork } from './network';
+import { AgentRunner } from './agent-ui';
 import { demoProfiles, type DemoProfile } from '@bios/backend/seed';
 import { requestError } from '@/lib/errors';
 import { Modal, Toast, useUI } from './ui';
@@ -342,6 +343,7 @@ function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo 
       <p className="muted">Campaigns share approved service requests. External agent summaries require your approval.</p>
       {!provider && <Link className="button secondary" href="/health" onClick={() => setModal(null)}><CircleHelp size={16} /> Manage local data</Link>}
     </Modal>}
+    {network && <AgentRunner key={network.account} data={network.data} run={run} provider={provider} account={network.account} />}
     <Toast />
   </div>;
 }

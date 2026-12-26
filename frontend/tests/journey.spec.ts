@@ -258,6 +258,66 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await lab.close();
 });
 
+test('agents publish, reserve, sign and pay without another wallet prompt', async ({ page: member, browser, baseURL }) => {
+  test.setTimeout(150000);
+  const second = await browser.newContext({ baseURL });
+  const third = await browser.newContext({ baseURL });
+  const partner = await second.newPage();
+  const provider = await third.newPage();
+  const pages = [[member, accounts.member], [partner, accounts.partner], [provider, accounts.lab]] as const;
+  for (const [page, address] of pages) {
+    await giveWallet(page, address);
+    await page.addInitScript(() => {
+      const state = window as Window & { ethereum?: { request(args: { method: string }): Promise<unknown> } };
+      const { request } = state.ethereum!;
+      state.ethereum!.request = args => {
+        if (args.method === 'eth_sendTransaction') sessionStorage.setItem('prompts', String(Number(sessionStorage.getItem('prompts')) + 1));
+        return request(args);
+      };
+    });
+  }
+  const prompts = (page: Page) => page.evaluate(() => Number(sessionStorage.getItem('prompts')));
+  const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+  await member.goto('/campaigns?workspace=member');
+  await partner.goto('/campaigns?workspace=guest');
+  await provider.goto('/provider/negotiations');
+  for (const [page] of pages) {
+    const connect = page.getByRole('button', { name: 'Connect to network' });
+    await expect(page.getByRole('region', { name: 'Agent wallet' })).toBeVisible();
+    if (await connect.isVisible()) await connect.click();
+    await click(page, 'Set up agent');
+    if (page !== provider) {
+      await page.getByLabel('Give the agent (USDC)').fill('3');
+      await page.getByLabel('Most per booking (USDC)').fill('1.5');
+    }
+    await click(page, 'Fund and switch on');
+    await expect(page.getByRole('region', { name: 'Agent wallet' })).toContainText('Watching for the next step');
+  }
+  const funding = await Promise.all(pages.map(([page]) => prompts(page)));
+  expect(funding).toEqual([2, 2, 1]);
+  const before = await usdcOf(accounts.member);
+  for (const page of [member, partner]) {
+    await click(page, 'Join campaign');
+    await page.getByLabel('Availability').selectOption({ index: 1 });
+    await click(page, 'Approve and join');
+  }
+  await member.goto('/agreements');
+  await partner.goto('/agreements');
+  for (const page of [member, partner]) await expect(page.getByRole('status', { name: 'Escrow status' }).first()).toHaveText('Paid into escrow', { timeout: 60000 });
+  expect(await prompts(member)).toBe(2);
+  expect(await prompts(partner)).toBe(2);
+  expect(await prompts(provider)).toBe(1);
+
+  // What the agent did not spend comes back to the wallet that funded it.
+  await member.goto('/campaigns');
+  await click(member, 'Take money back');
+  await expect(member.getByText('The money is back in your wallet.')).toBeVisible();
+  const { price } = (await (await member.request.get('/api/bios/state')).json()).network.tickets[0];
+  expect(await usdcOf(accounts.member)).toBe(before + 3_000_000n - BigInt(price) * 10n);
+  await second.close();
+  await third.close();
+});
+
 test('mobile dock keeps campaigns reachable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/?workspace=member-c');

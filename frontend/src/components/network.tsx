@@ -12,6 +12,7 @@ import { walletError } from '@/lib/wallet';
 import { budgetOf, Empty, MAX_PRICE, Modal, money, PRICE_UNITS, SectionTitle, toPrice, useUI } from './ui';
 import { RegistryControl } from './registry';
 import { CampaignFlow, MemberSteps } from './campaign-flow';
+import { AgentTalk, AgentWalletPanel } from './agent-ui';
 import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
@@ -132,6 +133,7 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
     <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} review={visibleOffers.length > 0 && <div className="flow-offers">
       {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
     </div>} />
+    {visibleOffers.map(offer => offer.talk && <AgentTalk key={offer.id} talk={offer.talk} lab={offer.providerName} />)}
     {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} />}
     {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final && <button className="button secondary" disabled={busy || working} onClick={() => void start(async () => {
       if (reserved) await unreserve(reserved);
@@ -153,6 +155,7 @@ export function Campaigns(props: Props) {
       {!props.provider && <button className="button primary" disabled={!props.data.agent?.active} onClick={() => setJoin(true)}><Users size={16} /> Join campaign</button>}
     </SectionTitle>
     <AgentStatus {...props} />
+    <AgentWalletPanel data={props.data} provider={props.provider} account={props.account} />
     {!props.provider && <BalancePanel refresh={campaigns.map(item => `${item.id}:${item.mine?.status}`).join()} />}
     {props.provider && !props.data.policy && <Link className="button secondary" href="/provider/services">Set catalog rules <ChevronRight size={15} /></Link>}
     {campaigns.length > 1 && <div className="campaign-picker" role="group" aria-label="Choose a campaign">{campaigns.map(item =>

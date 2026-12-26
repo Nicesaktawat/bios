@@ -48,6 +48,28 @@ describe('Group price', () => {
     }
   });
 
+  test('comes from a talk that stays inside both limits and never shows a number', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test');
+    const script = [
+      { priceBaht: 1450, message: 'We use a certified lab.' }, { priceBaht: 700, message: 'We fill many places at once.' },
+      { priceBaht: 1300, message: 'My minimum is 900 baht.' }, { priceBaht: 1100, message: 'Mornings are quiet for you.' },
+      { priceBaht: 1100, message: 'Agreed for this group.', accept: true },
+    ];
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      asked.push(String(init.body));
+      return Response.json({ choices: [{ message: { content: JSON.stringify(script[asked.length - 1]) } }] });
+    });
+    const { state, now, a } = group(90000);
+    recordDeal(state, await negotiateDeal(pendingDeals(state, now)[0]), now);
+    const [offer] = networkView(state, a, now).campaigns[0].offered;
+    expect(offer.price).toBe(110000);
+    expect(offer.talk!.map(line => line.price)).toEqual([145000, 70000, 130000, 110000, 110000]);
+    expect(offer.talk!.map(line => line.text).join(' ')).not.toMatch(/\d/);
+    // Neither side's private limit reaches the other side's prompt.
+    asked.forEach((body, index) => expect(body).not.toContain(index % 2 ? 'privateMinimumBaht' : 'privateCeilingBaht'));
+  });
+
   test('falls back to fixed rules without a key or when OpenAI fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const failures = [async () => new Response('', { status: 429 }), async () => { throw new Error('offline'); }, async () => reply(-5)];

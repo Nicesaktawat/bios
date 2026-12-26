@@ -51,8 +51,9 @@ async function memberKeys(account: string) {
 
 // ------------------------------------------------------------------ group offer
 
-export async function publishOffer(offer: Offer) {
-  const signer = await connect();
+/** `from` names the agent's wallet. Without it the browser wallet signs. */
+export async function publishOffer(offer: Offer, from?: string) {
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const key = `bios-offer/${chainId}/${offer.id}`;
   const saved = localStorage.getItem(key);
@@ -85,9 +86,9 @@ async function checkedOffer(offer: Offer) {
 }
 
 /** Deposits only what is missing, then reserves the group price in the member's own balance. */
-export async function reserve(offer: Offer, account: string, step: (text: string) => void) {
+export async function reserve(offer: Offer, account: string, step: (text: string) => void, from?: string) {
   const found = await checkedOffer(offer);
-  const signer = await connect();
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const publicKey = await publicKeyOf(await memberKeys(account));
   const earlier = await reads.activeCommitment(found.id, wallet);
