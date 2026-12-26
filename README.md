@@ -28,24 +28,23 @@ bun run contracts:test:fork   # our escrow against the real Kleros testnet court
 
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.
 
-## Booking Pass and trust API
+## Booking Pass and escrow functions
 
-`packages/trust` runs in the browser and in agents. `apps/trust-api` is a REST API for the web app. It holds no keys: it reads the escrow and prepares transactions that the member signs.
+`packages/trust` is for the web app and the agents. It runs in the browser and talks to the chain directly, with no server of ours in between.
 
-```bash
-bun run trust:api                    # Arbitrum Sepolia, on http://127.0.0.1:4300
-CHAIN_ID=31337 bun run trust:api     # local chain, after `bun run chain:local`
-bun run pass:preview                 # writes booking-pass.html, an example pass
+```ts
+import { createTrust, passUrl, passQr, checkReport } from "@plc/trust";
+
+const trust = createTrust({ chainId: 421614 });
+const tx = await trust.prepareOpen(ticket);            // checks the ticket; the member signs tx in their wallet
+const qr = await passQr(passUrl("https://<web app>/pass", ticket));
+const { valid, problems } = await trust.checkPass(scannedUrl, labAddress);
+const { status, actions, dispute } = await trust.getAgreement(id);
+const { transaction } = await trust.prepareAction(id, { action: "dispute", reason: "incomplete" });
+const record = await trust.getLabRecord(labAddress);   // counts from the chain
 ```
 
-| Endpoint | What it does |
-|---|---|
-| `POST /agreements` | `{ terms, labSignature }` in, the unsigned transaction that pays into escrow out |
-| `GET /agreements/:id` | Status, deadlines, what the member can do now, and the Kleros case link |
-| `POST /agreements/:id/actions` | `{ "action": "accept" \| "cancel" \| "refund" }` or `{ "action": "dispute", "reason": "incomplete" }`. Returns an unsigned transaction |
-| `GET /labs/:address/record` | Bookings, payments and dispute results of a lab, counted from the chain |
-
-Do these in the browser with `@plc/trust`, not through the API, because they contain test names or results: `ticketProblems` before paying, `passUrl` and `passQr` to show the pass, `checkPass` when the lab scans it, `checkReport` when the report arrives. A pass names the ordered tests, so the member should show it only to the lab.
+The lab agent makes tickets with `newTicket` and reports with `sealReport`. The member checks a report with `checkReport`. A pass names the ordered tests, so the member should show it only to the lab. `bun run pass:preview` writes an example page.
 
 ## Deploy to testnet
 

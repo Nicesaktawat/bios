@@ -16,16 +16,6 @@
         "hono": "^5.0.6",
       },
     },
-    "apps/trust-api": {
-      "name": "@plc/trust-api",
-      "dependencies": {
-        "@plc/protocol": "workspace:*",
-        "@plc/trust": "workspace:*",
-        "hono": "^5.0.6",
-        "viem": "^2.58.15",
-        "zod": "^4.6.7",
-      },
-    },
     "contracts": {
       "name": "@plc/contracts",
       "devDependencies": {
@@ -74,8 +64,6 @@
     "@plc/protocol": ["@plc/protocol@workspace:packages/protocol"],
 
     "@plc/trust": ["@plc/trust@workspace:packages/trust"],
-
-    "@plc/trust-api": ["@plc/trust-api@workspace:apps/trust-api"],
 
     "@scure/base": ["@scure/base@1.2.6", "", {}, "sha512-g/nm5FgUa//MCj1gV09zTJTaM6KBAHqLN907YVQqf7zC49+DcO4B1so4ZX07Ef10Twr6nuqYEH9GEggFXA4Fmg=="],
 
