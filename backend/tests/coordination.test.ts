@@ -35,6 +35,20 @@ function group(minimum: number) {
 }
 
 describe('Group price', () => {
+  test('of another clinic is hidden from a member who chose one, and refused', () => {
+    const { state, now, invoke, a, b, lab } = group(90000);
+    settleRuleDeals(state, now);
+    const [offer] = state.offers;
+    invoke(lab, { type: 'publish', offer: offer.id, chainOffer: '1', wallet: `0x${'f'.repeat(40)}`, consent: true });
+    state.demands.find(item => item.owner === a.id)!.clinic = 'other-clinic';
+    expect(networkView(state, a, now).campaigns[0].offered).toEqual([]);
+    expect(networkView(state, a, now).campaigns[0].timeline.filter(item => item.price !== undefined)).toEqual([]);
+    expect(networkView(state, b, now).campaigns[0].offered).toHaveLength(1);
+    const approve = (n: string) => ({ type: 'approve', offer: offer.id, consent: true, wallet: `0x${n.repeat(40)}`, commitment: n, publicKey: 'B'.repeat(87) }) as const;
+    expect(() => invoke(a, approve('1'))).toThrow('You chose another clinic.');
+    expect(() => invoke(b, approve('2'))).not.toThrow();
+  });
+
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
   const reply = (priceBaht: number) => Response.json({ choices: [{ message: { content: JSON.stringify({ priceBaht }) } }] });
 

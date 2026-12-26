@@ -13,6 +13,8 @@ export const MAX_PRICE = 10;
 export const money = (price: number) => `${(price / PRICE_UNITS).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 5 })} USDC`;
 export const toPrice = (usdc: FormDataEntryValue | string | number | null) => Math.round(Number(usdc) * PRICE_UNITS);
 /** The budget saved in the member's profile, or the demo list price. Older profiles hold a baht amount, which is ignored. */
+/** The highest list price of the connected labs, in USDC. A smaller default could not buy anything. */
+export const listPrice = (clinics: NetworkView['clinics']) => (Math.max(0, ...clinics.filter(clinic => clinic.available).map(clinic => clinic.standard)) || 1.5 * PRICE_UNITS) / PRICE_UNITS;
 export const budgetOf = (saved?: string) => Number(saved) > 0 && Number(saved) <= MAX_PRICE ? Number(saved) : 1.5;
 export const formatDate = (value: string | number) => new Intl.DateTimeFormat('en-US', {
   day: 'numeric', month: 'short', timeZone: 'UTC',

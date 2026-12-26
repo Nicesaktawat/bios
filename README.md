@@ -12,7 +12,7 @@ Regular checkups show how your health changes over time, but one person has no p
 
 ## How it works
 
-1. **Ask.** Tell your Personal Agent what you need and the most you will pay, for example "book a checkup in Chiang Mai, up to 0.15 USDC". You approve the plan once.
+1. **Ask.** Tell your Personal Agent what you need and the most you will pay, for example "book a checkup in Chiang Mai, up to 1.5 USDC". You approve the plan once.
 2. **Bargain.** Members who want the same place and time form a group. The group's agent and the lab's agent argue about the price in turns, and everyone in the group can read the conversation. Neither agent is told the other side's private limit.
 3. **Pay safely.** Your agent reserves the place and pays into escrow from its own small wallet. It can never spend more than you put in that wallet. The app also refuses to reserve a place above your limit.
 4. **Get tested.** The lab scans your signed Booking Pass, starts the service and sends an encrypted report that only you can open.

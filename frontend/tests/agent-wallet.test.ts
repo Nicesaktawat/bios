@@ -23,6 +23,15 @@ test('the member agent reserves only a published price inside the budget and the
   expect(nextTask(view([offer(), offer({ id: 'cheap', price: 11000 })]), false, wallet, new Set(), now)).toMatchObject({ offer: { id: 'cheap' } });
 });
 
+test('a chat approval raises the cap for its own place and time only', () => {
+  const at = (window: string) => view([offer()], { campaigns: [{ region: 'Chiang Mai', window, closesAt: 2000, offered: [offer()], mine: { status: 'Interested', budget: 15000 } }] });
+  const capped = { address, limit: 5000, approved: { 'Chiang Mai/Weekend mornings': { limit: 15000, until: 1500 } } };
+  expect(nextTask(at('Weekend mornings'), false, capped, new Set(), now)?.kind).toBe('reserve');
+  expect(nextTask(at('Weekday mornings'), false, capped, new Set(), now)).toBeUndefined();
+  expect(waitingFor(at('Weekday mornings'), false, { ...capped, on: true }, 1_000_000n, now)).toContain('may pay at most 0.05 USDC');
+  expect(nextTask(at('Weekend mornings'), false, capped, new Set(), 1501)).toBeUndefined(); // the approval ended
+});
+
 test('the member agent pays once, and only bookings made with its own wallet', () => {
   const ticket = (over: object = {}) => view([], { tickets: [{ id: 't', status: 'Booked', price: 12000, providerName: 'Lab', escrow: { wallet: address }, ...over }] });
   expect(member(ticket())).toBe('pay');

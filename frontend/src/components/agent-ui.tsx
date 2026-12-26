@@ -6,11 +6,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Bot } from 'lucide-react';
 import { parseUnits } from 'viem';
 import type { NetworkCommand, NetworkView, Talk } from '@bios/backend/network';
-import { agentStore, emptyAgent, fundAgent, nextTask, perform, retryDelay, waitingFor } from '@/lib/agent-wallet';
+import { agentLock, agentStore, emptyAgent, fundAgent, nextTask, perform, retryDelay, waitingFor } from '@/lib/agent-wallet';
 import { balances, usdcText } from '@/lib/escrow';
 import { chainId, setAgentKey, walletError } from '@/lib/wallet';
 import { useWalletAction, WalletStep } from './escrow-ui';
-import { MAX_PRICE, money, PRICE_UNITS, toPrice } from './ui';
+import { listPrice, MAX_PRICE, money, PRICE_UNITS, toPrice } from './ui';
 
 type Props = { data: NetworkView; provider: boolean; account: string; run: (command: NetworkCommand, success?: string) => Promise<boolean> };
 const RETRY = 15000;
@@ -37,7 +37,7 @@ export function AgentRunner({ data, provider, account, run }: Props) {
     if (!task) return;
     const again = (delay: number) => setTimeout(() => { working.current = false; setTick(value => value + 1); }, delay);
     working.current = true;
-    void navigator.locks.request(`bios-agent/${account}`, { ifAvailable: true }, async lock => {
+    void navigator.locks.request(agentLock(account), { ifAvailable: true }, async lock => {
       if (!lock) return again(RETRY); // another tab is doing it
       useAgentStatus.setState({ now: task.text, issue: '' });
       try {
@@ -84,7 +84,7 @@ export function AgentWalletPanel({ data, provider, account }: Omit<Props, 'run'>
     <div className="network-agent agent-wallet">
       <span className="rail-icon"><Bot size={17} /></span>
       <div><b>Agent autopilot</b><small role="status">{status}</small>
-        {wallet && left && !provider && <small>{usdcText(left.wallet + left.available)} left to spend · at most {money(wallet.limit)} per booking</small>}
+        {wallet && left && !provider && <small>{usdcText(left.wallet + left.available)} left to spend · at most {money(wallet.limit)} per booking, or what you approve in the chat</small>}
         <WalletStep step={step} /></div>
       <div className="actions">
         {!wallet?.on && !adding && <button className="button primary" disabled={working || !data.agent?.active} onClick={() => setAdding(true)}>Set up agent</button>}
@@ -95,8 +95,8 @@ export function AgentWalletPanel({ data, provider, account }: Omit<Props, 'run'>
     </div>
     {adding && <form className="fields" onSubmit={fund}>
       {!provider && <div className="two-fields">
-        <label>Give the agent (USDC)<input name="amount" type="number" required min="0.01" max="1000" step="0.01" defaultValue="1" /></label>
-        <label>Most per booking (USDC)<input name="limit" type="number" required min="0.01" max={MAX_PRICE} step="0.01" defaultValue={(wallet?.limit || PRICE_UNITS / 2) / PRICE_UNITS} /></label>
+        <label>Give the agent (USDC)<input name="amount" type="number" required min="0.01" max="1000" step="0.01" defaultValue={listPrice(data.clinics)} /></label>
+        <label>Most per booking (USDC)<input name="limit" type="number" required min="0.01" max={MAX_PRICE} step="0.01" defaultValue={wallet?.limit ? wallet.limit / PRICE_UNITS : listPrice(data.clinics)} /></label>
       </div>}
       <p className="muted">{provider ? 'Your wallet sends a little test ETH for fees.' : 'Your wallet sends this test USDC and a little test ETH for fees.'} The agent then acts without asking. Its key stays in this browser, so use test money only.</p>
       <div className="actions"><button className="button primary" disabled={working}>Fund and switch on</button>

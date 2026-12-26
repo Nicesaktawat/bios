@@ -231,6 +231,11 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await click(partner, 'Check and save report');
   await expect(partner.getByText('4 of 5 tests delivered. Missing: LDL.')).toBeVisible();
   await expect(partner.getByRole('button', { name: 'Open simulated court dispute' })).toHaveCount(0);
+  // One click must not pay for a report with a gap.
+  await click(partner, 'Confirm delivery');
+  await expect(partner.getByRole('alert').filter({ hasText: 'Missing: LDL.' })).toBeVisible();
+  await expect(partner.getByRole('button', { name: 'Pay the lab anyway' })).toBeVisible();
+  await expect(status(partner)).toHaveText('Delivered, in review');
   await click(partner, 'Report issue');
   await click(partner, 'Send report');
   await go(provider, '/provider/disputes');
@@ -313,7 +318,23 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await expect(plan.getByLabel('Availability')).toHaveValue('Weekend mornings');
   await expect(plan.getByLabel('Most I may pay (USDC)')).toHaveValue('1.5');
   expect(await prompts(member)).toBe(0);
+  // Hold the message that Jamie's agent sends after reserving. Jamie must not be able to reserve a second time meanwhile.
+  let release = () => {}, holding = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await partner.route('**/api/bios/network', async route => {
+    if ((route.request().postData() ?? '').includes('"approve"')) { holding = true; await held; }
+    await route.continue();
+  });
   await click(member, 'Approve, handle it for me');
+  await expect.poll(() => holding, { timeout: 60000 }).toBe(true);
+  await expect(partner.getByText('Your agent reserves your place.')).toBeVisible();
+  await expect(partner.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
+  await click(partner, 'Pause');
+  await click(partner, 'Review');
+  await expect(partner.getByRole('button', { name: 'Reserve and approve' })).toBeDisabled();
+  release(); // the open window must close by itself once the agent has the place
+  await expect(partner.getByRole('dialog')).toHaveCount(0);
+  await click(partner, 'Resume');
   const progress = member.getByRole('article', { name: 'Request progress' });
   await expect(progress).toContainText('is in escrow. Show your pass', { timeout: 60000 });
   await progress.getByRole('button', { name: 'Show my QR pass' }).click();
@@ -341,6 +362,18 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   await expect(partner.getByRole('dialog').getByRole('alert')).toContainText('You received all 5 of 5 tests');
   await expect(partner.getByRole('button', { name: 'Open dispute', exact: true })).toBeEnabled();
   await partner.keyboard.press('Escape');
+
+  // Another wallet cannot take over the agent, because the money goes back to the wallet that filled it.
+  await partner.goto('/campaigns');
+  await click(partner, 'Pause');
+  await partner.evaluate(other => {
+    const wallet = (window as unknown as { ethereum: { request: (args: { method: string }) => Promise<unknown> } }).ethereum;
+    const request = wallet.request.bind(wallet);
+    wallet.request = args => /ccounts$/.test(args.method) ? Promise.resolve([other]) : request(args);
+  }, accounts.member);
+  await click(partner, 'Set up agent');
+  await click(partner, 'Fund and switch on');
+  await expect(partner.getByText(/Switch your wallet to 0x90F7/)).toBeVisible();
 
   // What the agent did not spend comes back to the wallet that funded it.
   await member.goto('/campaigns');

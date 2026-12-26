@@ -71,6 +71,7 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
   const { step, start, working } = useWalletAction();
   const [dialog, setDialog] = useState<'deliver' | 'dispute'>();
   const [report, setReport] = useState<{ missing: string[]; ordered: number; delivered: number }>();
+  const [doubt, setDoubt] = useState('');
   const unresolved = booking.issue && !booking.issue.resolvedAt;
   const disabled = busy || working;
   if (!booking.escrow) return <p className="muted">Made before escrow payments. No money moves through BIOS.</p>;
@@ -105,7 +106,19 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
         setReport(checked);
       }, 'Report matches the chain. Saved to Health Vault.')}>Check and save report</button>}
       {!provider && booking.status === 'Delivered' && !unresolved && (can('accept') || settled) && <button className="button primary" disabled={disabled}
-        onClick={() => void go(async () => { await acceptDelivery(booking); return run({ type: 'complete', agreement: booking.id }, 'Delivery confirmed. The lab is paid.'); }, 'Delivery confirmed. The lab is paid.')}>Confirm delivery</button>}
+        onClick={() => void go(async () => {
+          if (!settled && !doubt) {
+            const checked = await openReport(booking, account).catch(() => undefined);
+            if (checked) setReport(checked);
+            if (!checked || checked.missing.length) {
+              setDoubt(checked ? `Missing: ${checked.missing.join(', ')}.` : 'This browser could not check the report.');
+              return false;
+            }
+          }
+          await acceptDelivery(booking);
+          setDoubt('');
+          return run({ type: 'complete', agreement: booking.id }, 'Delivery confirmed. The lab is paid.');
+        }, 'Delivery confirmed. The lab is paid.')}>{doubt && !settled ? 'Pay the lab anyway' : 'Confirm delivery'}</button>}
       {can('dispute') && booking.issue && <button className="button secondary" disabled={disabled} onClick={() => setDialog('dispute')}><Scale size={16} /> Open {courtName} dispute</button>}
 
       {provider && agreement?.status === 'Funded' && pass?.ok && <button className="button primary" disabled={disabled}
@@ -121,6 +134,7 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
     {report && <p role="status">{report.missing.length
       ? `${report.delivered} of ${report.ordered} tests delivered. Missing: ${report.missing.join(', ')}.`
       : `All ${report.ordered} tests delivered.`}</p>}
+    {doubt && !settled && <p role="alert">{doubt} Paying releases the full price to the lab, and you cannot open a dispute afterwards. To object, report an issue instead.</p>}
     {dialog === 'deliver' && <DeliverDialog booking={booking} account={account} run={run} onClose={() => { setDialog(undefined); void refresh(); }} />}
     {dialog === 'dispute' && <DisputeDialog booking={booking} account={account} deadline={agreement!.reviewEndsAt} courtName={courtName} onClose={() => { setDialog(undefined); void refresh(); }} />}
   </div>;

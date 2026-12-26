@@ -9,8 +9,18 @@ import { balances, confirmGroup, pay, publishOffer, reserve, type Booking } from
 import { chainId, client, connect, send } from './wallet';
 
 type Offer = NetworkView['campaigns'][number]['offered'][number];
-/** `limit` is the most the agent may pay for one booking, in stored price units. `owner` gets the money back. */
-export type AgentWallet = { id: number; key: Hex; address: Address; owner: Address; limit: number; on: boolean };
+type Slot = Pick<NetworkView['campaigns'][number], 'region' | 'window'>;
+/**
+ * `limit` is the most the agent may pay for one booking, in stored price units. `owner` gets the money back.
+ * `approved` holds what the member approved in the chat for one place and time. It replaces `limit` for that request only.
+ */
+export type AgentWallet = { id: number; key: Hex; address: Address; owner: Address; limit: number; on: boolean; approved?: Record<string, { limit: number; until: number }> };
+type Caps = Pick<AgentWallet, 'limit' | 'approved'>;
+const slotKey = ({ region, window }: Slot) => `${region}/${window}`;
+const capFor = (wallet: Caps, slot: Slot, now: number) => {
+  const approved = wallet.approved?.[slotKey(slot)];
+  return approved && approved.until > now ? approved.limit : wallet.limit;
+};
 
 class AgentStore extends Dexie {
   wallets!: EntityTable<AgentWallet, 'id'>;
@@ -25,10 +35,23 @@ export function agentStore(account: string) {
   return stores.get(account)!.wallets;
 }
 
+/** The agent and the buttons take turns, so one place is never reserved twice. */
+export const agentLock = (account: string) => `bios-agent/${account}`;
+
+/** Saves the cap of one chat approval, or removes it when the member joins by hand and the general limit applies again. */
+export async function approveSlot(account: string, slot: Slot, limit?: number) {
+  const store = agentStore(account);
+  const wallet = await store.get(chainId);
+  if (!wallet) return;
+  const { [slotKey(slot)]: _old, ...others } = wallet.approved ?? {};
+  // A group stays open for at most seven days.
+  await store.update(chainId, { approved: limit === undefined ? others : { ...others, [slotKey(slot)]: { limit, until: Date.now() + 7 * 86_400_000 } } });
+}
+
 export type Task = { kind: 'publish' | 'reserve' | 'confirm'; offer: Offer; text: string } | { kind: 'pay'; booking: Booking; text: string };
 
 /** What the agent does next, or nothing. Fixed code decides this, not the model. */
-export function nextTask(data: NetworkView, provider: boolean, wallet: Pick<AgentWallet, 'address' | 'limit'>, paid: ReadonlySet<string>, now: number): Task | undefined {
+export function nextTask(data: NetworkView, provider: boolean, wallet: Pick<AgentWallet, 'address'> & Caps, paid: ReadonlySet<string>, now: number): Task | undefined {
   const own = (address?: string) => address?.toLowerCase() === wallet.address.toLowerCase();
   if (!data.agent?.active) return;
   for (const campaign of data.campaigns) {
@@ -42,7 +65,7 @@ export function nextTask(data: NetworkView, provider: boolean, wallet: Pick<Agen
       if (full) return { kind: 'confirm', offer: full, text: 'Closing the group and signing the tickets' };
     } else if (campaign.mine?.status === 'Interested') {
       const { budget } = campaign.mine;
-      const offer = open.filter(item => item.chain && item.price <= Math.min(budget, wallet.limit)).sort((a, b) => a.price - b.price)[0];
+      const offer = open.filter(item => item.chain && item.price <= Math.min(budget, capFor(wallet, campaign, now))).sort((a, b) => a.price - b.price)[0];
       if (offer) return { kind: 'reserve', offer, text: `Reserving your place at ${offer.providerName}` };
     }
   }
@@ -58,15 +81,17 @@ export const retryDelay = (failures: number) => Math.min(15_000 * 2 ** Math.max(
 const usdc = (price: number) => `${price / 100_000} USDC`;
 
 /** Why the agent is not acting, and what the user can do about it. `spendable` is what it holds, in USDC units. */
-export function waitingFor(data: NetworkView, provider: boolean, wallet: Pick<AgentWallet, 'address' | 'limit' | 'on'>, spendable: bigint | undefined, now: number) {
+export function waitingFor(data: NetworkView, provider: boolean, wallet: Pick<AgentWallet, 'address' | 'on'> & Caps, spendable: bigint | undefined, now: number) {
   const watching = 'On. Watching for the next step while BIOS is open.';
   if (!data.agent?.active) return 'Waiting. Connect to the network first.';
   const task = nextTask(data, provider, wallet, new Set(), now);
   // Payments are left out: only the chain knows whether a booking is already paid.
   if (!wallet.on) return task && task.kind !== 'pay' ? `Paused. Press Resume to continue. Next: ${task.text}.` : 'Paused';
   const own = (address?: string) => address?.toLowerCase() === wallet.address.toLowerCase();
-  for (const { closesAt, offered, mine, dealing } of data.campaigns) {
+  for (const campaign of data.campaigns) {
+    const { closesAt, offered, mine, dealing } = campaign;
     if (closesAt <= now) continue;
+    const cap = capFor(wallet, campaign, now);
     const offer = offered.filter(item => item.deadline > now).sort((x, y) => x.price - y.price)[0];
     if (provider) {
       if (!offer?.chain || offer.confirmed) continue;
@@ -77,7 +102,7 @@ export function waitingFor(data: NetworkView, provider: boolean, wallet: Pick<Ag
     } else if (mine?.status === 'Interested') {
       if (!offer) return dealing ? 'On. The agents are bargaining.' : 'On. Waiting for more members or a lab with a group price.';
       if (offer.price > mine.budget) return `Stopped: the price is ${usdc(offer.price)}, above your budget of ${usdc(mine.budget)}. Cancel and join again with a higher budget.`;
-      if (offer.price > wallet.limit) return `Stopped: the price is ${usdc(offer.price)}, but your agent may pay at most ${usdc(wallet.limit)}. Press Pause, then Set up agent to raise it.`;
+      if (offer.price > cap) return `Stopped: the price is ${usdc(offer.price)}, but your agent may pay at most ${usdc(cap)}. Press Pause, then Set up agent to raise it.`;
       if (spendable !== undefined && spendable < BigInt(offer.price) * 10n) return `Stopped: the price is ${usdc(offer.price)}, but your agent does not have enough left. Press Pause, then Set up agent to add money.`;
       if (!offer.chain) return `On. Waiting for ${offer.providerName} to publish the price.`;
     }
@@ -108,10 +133,10 @@ const transfer = (to: Address, amount: bigint) => encodeFunctionData({ abi: erc2
 /** The user's wallet sends test ETH for fees, and for a member the test USDC to spend. Then the agent starts. */
 export async function fundAgent(account: string, provider: boolean, usdc: bigint, limit: number, step: (text: string) => void) {
   const store = agentStore(account);
-  const signer = await connect();
   const earlier = await store.get(chainId);
+  const signer = await connect(earlier?.owner); // money must go back to the wallet it came from
   const key = earlier?.key ?? generatePrivateKey();
-  const wallet: AgentWallet = { id: chainId, key, address: privateKeyToAccount(key).address, owner: signer.account.address, limit, on: false };
+  const wallet: AgentWallet = { ...earlier, id: chainId, key, address: privateKeyToAccount(key).address, owner: signer.account.address, limit, on: false };
   await store.put(wallet); // saved before any money moves, so the money can always come back
   const [has, needs, held] = await Promise.all([client.getBalance({ address: wallet.address }), ethNeeded(provider), balances(signer.account.address)]);
   if (held.wallet < usdc) throw new Error('Your wallet does not have that much test USDC.');

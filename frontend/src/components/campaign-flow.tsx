@@ -63,7 +63,7 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false, 
 const steps = ['Get a group price', 'Lab publishes the price', 'You reserve the money', 'Group fills and the lab signs', 'Pay and show your QR code'];
 
 /** Where this member is, and who has to act next. */
-export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: Offer[] }) {
+export function MemberSteps({ campaign, offers, autopilot = false }: { campaign: Campaign; offers: Offer[]; autopilot?: boolean }) {
   const { mine } = campaign;
   if (!mine) return null;
   const offer = currentOffer(campaign, offers);
@@ -75,6 +75,7 @@ export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: 
       : campaign.interested >= 2 ? 'Waiting for a lab that can offer a group price. Nothing to do yet.' : 'Waiting for more members. Nothing to do yet.']
     : !offer.chain ? [1, `Waiting for ${offer.providerName} to publish the price. Nothing to do yet.`]
     : offer.price > mine.budget ? [2, 'This price is above your budget. Cancel and join again to change it.']
+    : autopilot ? [2, 'Your agent reserves your place. Pause it to do this yourself.']
     : [2, 'Your turn: press Review to reserve your place.'];
   return <section className="member-steps" aria-label="Your next step">
     <p><b>{next}</b></p>

@@ -238,7 +238,9 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
     if (provider && (!campaign.rfq || ((!policy || !fits(policy, campaign)) && !state.offers.some(item => item.campaign === campaign.id && item.provider === actor.id)))) continue;
     if (!provider && !mine && campaign.closesAt <= now) continue;
     const demand = counts(state, campaign.id, now);
-    const visibleOffers = state.offers.filter(item => item.campaign === campaign.id && (!provider || item.provider === actor.id));
+    // A member who chose a clinic never sees, reserves or pays another clinic's offer.
+    const chosen = (clinic?: string) => !mine?.clinic || clinic === mine.clinic;
+    const visibleOffers = state.offers.filter(item => item.campaign === campaign.id && (provider ? item.provider === actor.id : chosen(item.provider)));
     const entry: NetworkView['campaigns'][number] = {
       ...campaign, interested: demand.filter(item => item.status === 'Interested').length,
       committed: demand.filter(item => item.status === 'Committed').length,
@@ -252,7 +254,7 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
         };
         return result;
       }).sort((left, right) => left.price - right.price),
-      timeline: (provider || mine ? state.messages.filter(item => item.campaign === campaign.id && (!provider || !item.provider || item.provider === actor.id)) : [])
+      timeline: (provider || mine ? state.messages.filter(item => item.campaign === campaign.id && (!item.provider || (provider ? item.provider === actor.id : chosen(item.provider)))) : [])
         .map(({ provider: _provider, ...message }) => message),
     };
     if (mine) entry.mine = { status: mine.status, budget: mine.budget, ...(mine.offer ? { offer: mine.offer } : {}), ...(mine.clinic ? { clinic: mine.clinic } : {}), ...(mine.payment ? { payment: mine.payment } : {}) };
@@ -372,6 +374,7 @@ function mutateNetwork(state: NetworkState, actor: Account, command: NetworkComm
     case 'approve':
       check(!provider && mine?.status === 'Interested' && offer && offer.deadline > now && command.consent, 'Review an active offer.');
       check(offer.chain, 'The lab has not published this offer yet.');
+      check(!mine.clinic || mine.clinic === offer.provider, 'You chose another clinic.');
       check(offer.price <= mine.budget, 'Offer exceeds your authorized budget.');
       check(eligible.filter(item => item.offer === offer.id && ['Committed', 'Confirmed'].includes(item.status)).length < offer.capacity, 'This offer is full.');
       check(!eligible.some(item => item.offer === offer.id && item.payment?.wallet.toLowerCase() === command.wallet.toLowerCase()), 'Another member already used this wallet for this offer.');

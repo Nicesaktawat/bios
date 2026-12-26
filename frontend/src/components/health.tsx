@@ -12,7 +12,7 @@ import type { BookingPlan } from '@bios/backend/agent-plan';
 import { DealProgress, PlanCard } from './chat-booking';
 import type { RunNetwork } from './network';
 import { Trends } from './overview';
-import { budgetOf, formatDate, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
+import { budgetOf, formatDate, listPrice, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
 
 async function localAction(action: () => Promise<unknown>, success: string) {
   try {
@@ -300,7 +300,7 @@ export function PersonalAgent({ account, data, run, getToken }: { account: strin
         <div className="chat-history" aria-live="polite" ref={history}>
           {memories?.length === 0 && <article className="message agent-message"><p>What would you like help with?</p></article>}
           {memories?.map(item => <article key={item.id} className={`message ${item.role}-message`}>
-            <b>{item.role === 'user' ? 'You' : item.source === 'openai' ? 'OpenAI' : 'Personal Agent'}</b><p>{item.message}</p></article>)}
+            <b>{item.role === 'user' ? 'You' : 'Personal Agent'}</b><p>{item.message}</p></article>)}
           <DealProgress data={data.network} account={account} />
           {plan && <PlanCard key={JSON.stringify(plan)} plan={plan} data={data.network} account={account} run={run} onClose={() => setPlan(undefined)} />}
           {sending && <p className="muted" role="status">Thinking…</p>}
@@ -310,7 +310,7 @@ export function PersonalAgent({ account, data, run, getToken }: { account: strin
             event.preventDefault();
             if (mode === 'live' || mode === 'local') void chat(draft, mode);
           }}>
-            <input aria-label="Message Personal Agent" value={draft} onChange={event => setDraft(event.target.value)} maxLength={600} placeholder="Try: book a checkup in Chiang Mai, up to 0.15 USDC" disabled={sending} />
+            <input aria-label="Message Personal Agent" value={draft} onChange={event => setDraft(event.target.value)} maxLength={600} placeholder={`Try: book a checkup in Chiang Mai, up to ${listPrice(data.network.clinics)} USDC`} disabled={sending} />
             <button className="button primary" type="submit" disabled={sending || !draft.trim() || mode === 'loading' || mode === 'unavailable'} aria-label="Send message"><Send size={17} /></button>
           </form>
           {mode === 'live' && <div className="chat-sharing">

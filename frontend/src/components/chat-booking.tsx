@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { regions, service, windows, type NetworkView } from '@bios/backend/network';
 import type { BookingPlan } from '@bios/backend/agent-plan';
-import { agentStore, fundAgent } from '@/lib/agent-wallet';
+import { agentStore, approveSlot, fundAgent } from '@/lib/agent-wallet';
 import { balances, bookingProgress, toUsdc } from '@/lib/escrow';
 import { vault } from '@/lib/health';
 import { chainId } from '@/lib/wallet';
@@ -36,10 +36,8 @@ export function PlanCard({ plan, data, account, run, onClose }: { plan: BookingP
       const held = wallet ? await balances(wallet.address) : undefined;
       const left = held ? held.wallet + held.available : 0n;
       const missing = toUsdc(budget) > left ? toUsdc(budget) - left : 0n;
-      // One limit covers every booking, so a smaller request must not lower it for an earlier one. Its own budget still caps this one.
-      const limit = Math.max(budget, wallet?.limit ?? 0);
-      if (!wallet?.on || missing) await fundAgent(account, false, missing, limit, report);
-      else await agentStore(account).update(chainId, { limit });
+      if (!wallet?.on || missing) await fundAgent(account, false, missing, wallet?.limit ?? budget, report);
+      await approveSlot(account, { region, window }, budget); // for this request only
       if (!await run({ type: 'join', region, window, budget, consent: true }, 'Your agent is on it.')) return false;
       onClose();
     });

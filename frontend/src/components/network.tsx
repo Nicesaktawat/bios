@@ -6,13 +6,14 @@ import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Activity, ArrowRight, BadgeCheck, ChevronRight, FlaskConical, MapPin, Network, ScanLine, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { defaultPolicy, issueEvidence, issueKinds, regions, service, windows, type NetworkCommand, type NetworkView, type Policy } from '@bios/backend/network';
+import { agentLock, approveSlot } from '@/lib/agent-wallet';
 import { vault } from '@/lib/health';
 import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsdc, unreserve, usdcText } from '@/lib/escrow';
 import { walletError } from '@/lib/wallet';
 import { budgetOf, Empty, hasLab, MAX_PRICE, Modal, money, PRICE_UNITS, SectionTitle, toPrice, useUI } from './ui';
 import { RegistryControl } from './registry';
 import { CampaignFlow, MemberSteps } from './campaign-flow';
-import { AgentTalk, AgentWalletPanel } from './agent-ui';
+import { AgentTalk, AgentWalletPanel, useAgentWallet } from './agent-ui';
 import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
@@ -59,6 +60,7 @@ export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = 
       setSubmitting(true);
       try {
         if (connect && !await run({ type: 'connect' }, 'Agent connected.')) return;
+        await approveSlot(account, selection); // joining by hand: the agent's general limit applies
         const success = await run({ type: 'join', ...selection,
           budget: toPrice(fields.get('budget')), consent: true, ...(clinic ? { clinic } : {}) }, 'Your agent is requesting quotes.');
         if (success) onJoined(selection);
@@ -76,7 +78,9 @@ export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = 
 function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, account }: { offer: Offer; campaign: Campaign; canAct: boolean; showPrice?: boolean } & Pick<Props, 'provider' | 'run' | 'busy' | 'account'>) {
   const [dialog, setDialog] = useState<'publish' | 'approve' | 'confirm'>();
   const { step, start, working } = useWalletAction();
+  const autopilot = Boolean(useAgentWallet(account)?.on);
   const open = offer.deadline > Date.now();
+  const canReserve = !provider && !autopilot && Boolean(offer.chain) && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget;
   const amount = usdcText(toUsdc(offer.price));
   const times = deadlines(offer);
   const text = {
@@ -88,12 +92,13 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
       detail: `Confirm ${offer.queue.length} bookings at ${money(offer.price)} each. Your wallet closes the group and signs one ticket per member.` },
   };
   async function submit(kind: keyof typeof text) {
-    const done = await start(async report => {
+    const done = await start(report => navigator.locks.request(agentLock(account), { ifAvailable: true }, async lock => {
+      if (!lock) throw new Error('Your agent is working on this. Wait until it is done.');
       const { done: success } = text[kind];
       if (kind === 'publish') return run({ type: 'publish', offer: offer.id, consent: true, ...await publishOffer(offer) }, success);
       if (kind === 'approve') return run({ type: 'approve', offer: offer.id, consent: true, ...await reserve(offer, account, report) }, success);
       return run({ type: 'confirm', offer: offer.id, consent: true, tickets: await confirmGroup(offer, offer.providerName, report) }, success);
-    }, text[kind].done);
+    }), text[kind].done);
     if (done) setDialog(undefined);
   }
   return <div className="offer-row">
@@ -101,11 +106,11 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
     {showPrice && <div><strong>{money(offer.price)}</strong></div>}
     {canAct && open && <div className="actions">
       {provider && !offer.chain && <button className="button primary" onClick={() => setDialog('publish')}>Publish offer</button>}
-      {!provider && offer.chain && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget && <button className="button primary" onClick={() => setDialog('approve')}>Review</button>}
+      {canReserve && <button className="button primary" onClick={() => setDialog('approve')}>Review</button>}
       {provider && offer.committed > 0 && offer.committed + offer.confirmed >= offer.threshold &&
         <button className="button primary" onClick={() => setDialog('confirm')}>Review bookings</button>}
     </div>}
-    {dialog && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
+    {dialog && (dialog !== 'approve' || canReserve || working) && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
       {dialog === 'approve' && <ul className="terms">
         <li>{amount} moves from your wallet into a smart contract and is held for your booking. This is a testnet demo price, not real money.</li>
         <li>You can withdraw until {dateTime(times.uncommitBy)}. The group closes by {dateTime(times.closesAt)}.</li>
@@ -120,6 +125,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
 
 function CampaignCard({ campaign, data, run, busy, provider, account }: Props & { campaign: Campaign }) {
   const { step, start, working } = useWalletAction();
+  const autopilot = Boolean(useAgentWallet(account)?.on);
   const reserved = campaign.mine?.status === 'Committed' ? campaign.mine.payment : undefined;
   const joined = campaign.offered.find(item => item.id === campaign.mine?.offer);
   const final = Boolean(reserved && joined && deadlines(joined).uncommitBy * 1000 < Date.now());
@@ -137,7 +143,7 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
       return run({ type: 'withdraw', campaign: campaign.id }, 'Deal cancelled.');
     }, 'Deal cancelled.') : undefined} cancelDisabled={busy || working} />
     {visibleOffers.map(offer => offer.talk && <AgentTalk key={offer.id} talk={offer.talk} lab={offer.providerName} />)}
-    {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} />}
+    {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} autopilot={autopilot} />}
     <WalletStep step={step} />
   </article>;
 }
