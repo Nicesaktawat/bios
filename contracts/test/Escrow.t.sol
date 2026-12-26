@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {Vm} from "forge-std/Vm.sol";
 import {Base} from "./Base.t.sol";
 import {ILongevityTreasury as T} from "../src/interfaces/ILongevityTreasury.sol";
 import {IServiceEscrow as E} from "../src/interfaces/IServiceEscrow.sol";
@@ -316,6 +317,29 @@ contract EscrowTest is Base {
         vm.prank(alice);
         expectStatusError(E.Status.Disputed);
         escrow.accept(id);
+    }
+
+    /// The live Kleros testnet site finds the question and the evidence through the older event.
+    function test_disputeLinksTemplateForKlerosIndexer() public {
+        deliverIt();
+        vm.recordLogs();
+        vm.prank(alice);
+        escrow.dispute{value: FEE}(id, "{}");
+        uint256 d = escrow.getAgreement(id).disputeId;
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 found;
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].topics[0] != keccak256("DisputeRequest(address,uint256,uint256,uint256,string)")) continue;
+            found++;
+            assertEq(logs[i].emitter, address(escrow));
+            assertEq(logs[i].topics[1], bytes32(uint256(uint160(address(kleros)))));
+            assertEq(logs[i].topics[2], bytes32(d));
+            (uint256 externalId, uint256 template,) = abi.decode(logs[i].data, (uint256, uint256, string));
+            assertEq(externalId, d); // must equal the id passed to submitEvidence, or the site shows no evidence
+            assertEq(template, escrow.templateId());
+        }
+        assertEq(found, 1);
     }
 
     function test_ruling_refund() public {

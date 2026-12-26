@@ -188,6 +188,7 @@ contract ServiceEscrow is IServiceEscrow, IArbitrableV2, EIP712, ReentrancyGuard
         agreementOfDispute[disputeId] = id;
 
         emit DisputeRequest(arbitrator, disputeId, templateId);
+        emit DisputeRequest(arbitrator, disputeId, disputeId, templateId, ""); // the court site finds evidence by the 3rd value
         emit DisputeOpened(id, disputeId);
         evidenceModule.submitEvidence(disputeId, evidenceURI);
     }

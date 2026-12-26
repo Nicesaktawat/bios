@@ -6,5 +6,13 @@
     "treasury": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0",
     "usdc": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
     "deployBlock": 1
+  },
+  "421614": {
+    "escrow": "0x7b7aBc5d946bc4496d6E6e9A20cA7A917eAdfd61",
+    "kleros": "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
+    "platform": "0xa6d91F584F49F98B0c85877d2FB38d18F683c75B",
+    "treasury": "0xc14828927E3DDcb1022689ae6E083d60d5f184A7",
+    "usdc": "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+    "deployBlock": 341122809
   }
 }
