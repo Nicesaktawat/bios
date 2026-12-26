@@ -2,7 +2,39 @@
 
 Implements the Lab journey in [SPEC.md](SPEC.md) section 11. Who builds what: [BACKEND_SPLIT.md](BACKEND_SPLIT.md).
 
-**Status:** contracts, chain client and `chain-feed` are built and tested on a local chain. The agents are still proposed.
+**Status:** the web app runs the whole journey against the contracts, tested in a browser on a local chain. How to run it: [TESTING.md](TESTING.md).
+
+## 0. What is built, and where it differs
+
+Sections 1, 4 and 5 describe the original plan with a separate agent process per member and lab. The app that was built is different, and this section wins where they disagree. Sections 2, 3, 6 and 7 still apply, apart from the rows below.
+
+```mermaid
+flowchart LR
+    M["Member's browser<br/>health vault, decryption key"] -->|"signed by the member's wallet"| C["Treasury and escrow"]
+    L["Lab's browser"] -->|"signed by the lab's wallet"| C
+    M <-->|"requests, approvals"| S["Coordination store<br/>SQLite demo or Convex"]
+    L <-->|"offers, encrypted passes and reports"| S
+    C -->|"payment status"| M
+    C -->|"payment status"| L
+    C <--> K["Kleros V2"]
+```
+
+| Topic | SPEC or original plan | Built |
+|---|---|---|
+| Coordination | Agents talk directly, no central backend | One shared store for demand, offers and links. It holds no health data, wallet keys or readable reports |
+| Price | Volume tiers | One price, negotiated for the group, that activates at the lab's minimum. On chain: one tier plus `minCommitments` |
+| Negotiation model | Claude (decision 2) | OpenAI, given prices, group size and the lab's limits. Code enforces the limits afterwards |
+| Lab signing | Lab agent with its own key | The lab's browser wallet |
+| Report delivery | Direct download from the lab agent | Encrypted in the lab's browser (P-256, HKDF, AES-GCM) for one member, passed through the store |
+| Public dispute evidence | Reason code and deadlines | Also how many tests were ordered and delivered, as counts only |
+
+The team should decide whether to update SPEC sections 3 and 5 to match.
+
+**Who checks what.** The store does not verify wallet claims. The member's browser compares the on-chain offer with the screen before paying. The lab's browser checks every reservation before signing. The contract enforces the rest.
+
+**Deadlines.** `closesAt` is the campaign close and `uncommitBy` 24 hours before it. `bookBy` and `quoteExpiry` are the appointment, `cancelBy` 24 hours before it, and `deliverBy` 3 days after it. The review window is 3 days.
+
+**Known gaps.** Partial-refund offers exist in the contract but not in the app. A disputed booking keeps using the lab's capacity after the ruling. A member who clears all browser storage can no longer open old passes and reports.
 
 ## 1. Components
 

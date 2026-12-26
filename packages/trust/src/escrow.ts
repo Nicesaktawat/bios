@@ -2,7 +2,7 @@
 // It holds no keys: it prepares transactions that the member signs in their own wallet.
 import {
   chainReads, createChainClient, disputeEvidence, getDeployment, isSimulatedCourt, longevityTreasuryAbi, memberIntents, readEvents, serviceEscrowAbi,
-  type DisputeReason, type SupportedChainId, type TxIntent,
+  type DisputeEvidence, type DisputeReason, type SupportedChainId, type TxIntent,
 } from "@plc/protocol/chain";
 import { BaseError, decodeErrorResult, getAddress, isAddress, type Address, type Hex } from "viem";
 import { checkPass } from "./pass.ts";
@@ -13,7 +13,7 @@ const MIN_REVIEW_SECONDS = 3600;
 const abi = [...serviceEscrowAbi, ...longevityTreasuryAbi] as const;
 
 /** `dispute` needs a reason. `refund` is for a lab that missed its delivery deadline. */
-export type ActionRequest = { action: "accept" | "cancel" | "refund" } | { action: "dispute"; reason: DisputeReason };
+export type ActionRequest = { action: "accept" | "cancel" | "refund" } | { action: "dispute"; reason: DisputeReason; tests?: DisputeEvidence["tests"] };
 export type ActionName = ActionRequest["action"];
 
 /** Safe to show to the user. Other errors mean the chain could not be reached. */
@@ -92,7 +92,7 @@ export function createTrust({ chainId, rpcUrl, now = () => Math.floor(Date.now()
       const a = await getAgreement(id);
       if (!a.actions.includes(request.action)) throw new TrustError(`Not possible now. Possible: ${a.actions.join(", ") || "nothing"}`);
       if (request.action === "dispute") {
-        const evidence = { agreementId: a.agreementId, reason: request.reason, deliverBy: a.deliverBy, evidenceCommitment: a.evidenceCommitment };
+        const evidence = { agreementId: a.agreementId, reason: request.reason, tests: request.tests, deliverBy: a.deliverBy, evidenceCommitment: a.evidenceCommitment };
         const publicEvidence = JSON.parse(disputeEvidence(evidence)) as { name: string; description: string };
         return { transaction: await checked(a.member, intents.dispute(evidence, await reads.disputeFee())), publicEvidence };
       }

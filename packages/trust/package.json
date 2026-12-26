@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@plc/protocol": "workspace:*",
+    "@plc/protocol": "*",
     "qrcode": "^1.5.4",
     "viem": "^2.58.15",
     "zod": "^4.6.7"

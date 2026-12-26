@@ -6,13 +6,13 @@ import { ConvexHttpClient } from 'convex/browser';
 import { current } from '../../../../convex/client';
 import { registryProof, registryTarget } from '@/lib/registry-model';
 import { registryConfiguration, registryPayload, storeRegistry, verifyRegistry } from '@/lib/registry';
-import { signTicket } from '@/lib/ticket';
 import { networkReview, reviewInput } from '@/lib/networkAgent';
 import type { Snapshot } from '@/lib/model';
 import { agentConfigured, agentMessage, cloudAgent } from '@/lib/agent';
 
 export const runtime = 'nodejs';
 const cookie = 'bios-session';
+const maxBody = 250_000; // a group confirmation carries one encrypted ticket per member
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const error = (message: string, status: number) => json({ error: message }, status);
 const pathOf = (request: NextRequest) => request.nextUrl.pathname.split('/').at(-1);
@@ -102,15 +102,15 @@ export async function POST(request: NextRequest) {
     : origin?.split('/')[2] === publicHost;
   if (origin && (!/^https?:\/\//i.test(origin) || !isSameOrigin)) return error('Origin is not allowed.', 403);
   if (!request.headers.get('content-type')?.startsWith('application/json')) return error('JSON required.', 415);
-  if (Number(request.headers.get('content-length') ?? 0) > 16000) return error('Request is too large.', 413);
+  if (Number(request.headers.get('content-length') ?? 0) > maxBody) return error('Request is too large.', 413);
   const raw = await request.text();
-  if (raw.length > 16000) return error('Request is too large.', 413);
+  if (raw.length > maxBody) return error('Request is too large.', 413);
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return error('Invalid JSON body.', 400); }
 
   const path = pathOf(request);
   const account = demoEnabled() ? identity(request.cookies.get(cookie)?.value) : null;
-  if (['agent', 'network-agent', 'ticket', 'registry-prepare', 'registry-confirm'].includes(path ?? '')) {
+  if (['agent', 'network-agent', 'registry-prepare', 'registry-confirm'].includes(path ?? '')) {
     const authenticated = await authorizedView(request, account);
     const network = authenticated?.network;
     if (!authenticated || !network) return error('Sign in to continue.', 401);
@@ -128,13 +128,6 @@ export async function POST(request: NextRequest) {
       if (!throttle(authenticated.account.id)) return error('Try again in a moment.', 429);
       try { return json(await networkReview(network, selected.data)); }
       catch (err) { return error(err instanceof Error ? err.message : 'Agent unavailable.', 409); }
-    }
-    if (path === 'ticket') {
-      const id = (body as { id?: unknown } | null)?.id;
-      const ticket = network.tickets.find(item => item.id === id);
-      if (!ticket) return error('Booking unavailable.', 404);
-      try { return json({ ticket: signTicket(ticket, Boolean(account)) }); }
-      catch { return error('Ticket signing is not configured.', 503); }
     }
     const registry = registryConfiguration();
     if (!registry) return error('Testnet registry is not configured.', 503);

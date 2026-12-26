@@ -1,17 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useLiveQuery } from 'dexie-react-hooks';
-import QRCode from 'qrcode';
 import { Activity, ArrowRight, BadgeCheck, ChevronRight, FlaskConical, MapPin, Network, ScanLine, ShieldCheck, Ticket, Users } from 'lucide-react';
 import { defaultPolicy, issueEvidence, issueKinds, regions, service, windows, type NetworkCommand, type NetworkView, type Policy } from '@bios/backend/network';
-import { importSample, vault } from '@/lib/health';
+import { vault } from '@/lib/health';
+import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsdc, unreserve, usdcText } from '@/lib/escrow';
+import { walletError } from '@/lib/wallet';
 import { Empty, Modal, money, SectionTitle, useUI } from './ui';
 import { RegistryControl } from './registry';
 import { CampaignFlow } from './campaign-flow';
+import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
 export type RunNetwork = (command: NetworkCommand, success?: string) => Promise<boolean>;
@@ -69,33 +70,56 @@ export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = 
   </Modal>;
 }
 
-function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy }: { offer: Offer; campaign: Campaign; canAct: boolean; showPrice?: boolean } & Pick<Props, 'provider' | 'run' | 'busy'>) {
-  const [dialog, setDialog] = useState<'approve' | 'confirm'>();
-  const [resultConsent, setResultConsent] = useState(false);
+function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, account }: { offer: Offer; campaign: Campaign; canAct: boolean; showPrice?: boolean } & Pick<Props, 'provider' | 'run' | 'busy' | 'account'>) {
+  const [dialog, setDialog] = useState<'publish' | 'approve' | 'confirm'>();
+  const { step, start, working } = useWalletAction();
   const open = offer.deadline > Date.now();
-  const title = dialog === 'approve' ? 'Approve offer' : 'Confirm bookings';
-  const selectedQueue = offer.queue;
+  const amount = usdcText(toUsdc(offer.price));
+  const times = deadlines(offer);
+  const text = {
+    publish: { title: 'Publish offer', button: 'Publish offer', done: 'Offer published. Members can join it now.',
+      detail: `Put this group price on chain: ${thb(offer.price)} (${amount}) each, at least ${offer.threshold} members. You cannot change it afterwards.` },
+    approve: { title: 'Approve offer', button: 'Reserve and approve', done: 'Offer approved. Your money is reserved.',
+      detail: `${offer.providerName} · ${thb(offer.price)} · ${appointment(offer.appointmentAt)}` },
+    confirm: { title: 'Confirm bookings', button: 'Close group and sign tickets', done: 'Bookings confirmed.',
+      detail: `Confirm ${offer.queue.length} bookings at ${thb(offer.price)} each. Your wallet closes the group and signs one ticket per member.` },
+  };
+  async function submit(kind: keyof typeof text) {
+    const done = await start(async report => {
+      const { done: success } = text[kind];
+      if (kind === 'publish') return run({ type: 'publish', offer: offer.id, consent: true, ...await publishOffer(offer) }, success);
+      if (kind === 'approve') return run({ type: 'approve', offer: offer.id, consent: true, ...await reserve(offer, account, report) }, success);
+      return run({ type: 'confirm', offer: offer.id, consent: true, tickets: await confirmGroup(offer, offer.providerName, report) }, success);
+    }, text[kind].done);
+    if (done) setDialog(undefined);
+  }
   return <div className="offer-row">
-    <div><b>{offer.providerName}</b><small>{open ? `${offer.committed} committed` : 'Offer closed'}</small></div>
+    <div><b>{offer.providerName}</b><small>{!open ? 'Offer closed' : offer.chain ? `${offer.committed} of ${offer.threshold} reserved` : provider ? 'Not published yet' : 'Waiting for the lab to publish'}</small></div>
     {showPrice && <div><strong>{thb(offer.price)}</strong></div>}
     {canAct && open && <div className="actions">
-      {!provider && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget && <button className="button primary" onClick={() => setDialog('approve')}>Review</button>}
+      {provider && !offer.chain && <button className="button primary" onClick={() => setDialog('publish')}>Publish offer</button>}
+      {!provider && offer.chain && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget && <button className="button primary" onClick={() => setDialog('approve')}>Review</button>}
       {provider && offer.committed > 0 && offer.committed + offer.confirmed >= offer.threshold &&
         <button className="button primary" onClick={() => setDialog('confirm')}>Review bookings</button>}
     </div>}
-    {dialog && <Modal title={title} description={dialog === 'confirm' ? `Confirm ${selectedQueue.length} bookings at ${thb(offer.price)} each.` :
-      `${offer.providerName} · ${thb(offer.price)} · ${appointment(offer.appointmentAt)}`} onClose={() => setDialog(undefined)}>
-      {dialog === 'approve' && <label className="check"><input type="checkbox" checked={resultConsent} onChange={event => setResultConsent(event.target.checked)} />Allow synthetic result delivery</label>}
-      <button className="button primary" disabled={busy} onClick={async () => {
-        const command: NetworkCommand = dialog === 'approve' ? { type: 'approve', offer: offer.id, consent: true, shareResult: resultConsent } :
-          { type: 'confirm', offer: offer.id, demandIds: selectedQueue, consent: true };
-        if (await run(command, dialog === 'approve' ? 'Offer approved.' : 'Bookings confirmed.')) setDialog(undefined);
-      }}>{dialog === 'approve' ? 'Approve terms' : 'Confirm bookings'}</button>
+    {dialog && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
+      {dialog === 'approve' && <ul className="terms">
+        <li>{amount} is reserved in your own balance. 1 test USDC stands for THB 1,000.</li>
+        <li>You can withdraw until {dateTime(times.uncommitBy)}. The group closes by {dateTime(times.closesAt)}.</li>
+        <li>If the group fails, or you do not pay by {dateTime(times.bookBy)}, you can take the money back.</li>
+        <li>The lab sends your report encrypted, so only you can open it. Your wallet address, the lab, the amount and the time are public. Test names and results are not.</li>
+      </ul>}
+      <WalletStep step={step} />
+      <button className="button primary" disabled={busy || working} onClick={() => void submit(dialog)}>{text[dialog].button}</button>
     </Modal>}
   </div>;
 }
 
-function CampaignCard({ campaign, data, run, busy, provider }: Props & { campaign: Campaign }) {
+function CampaignCard({ campaign, data, run, busy, provider, account }: Props & { campaign: Campaign }) {
+  const { step, start, working } = useWalletAction();
+  const reserved = campaign.mine?.status === 'Committed' ? campaign.mine.payment : undefined;
+  const joined = campaign.offered.find(item => item.id === campaign.mine?.offer);
+  const final = Boolean(reserved && joined && deadlines(joined).uncommitBy * 1000 < Date.now());
   const active = !!data.agent?.active;
   const open = campaign.closesAt > Date.now();
   const visibleOffers = campaign.offered.filter(item => item.deadline > Date.now() || item.id === campaign.mine?.offer);
@@ -104,9 +128,13 @@ function CampaignCard({ campaign, data, run, busy, provider }: Props & { campaig
     <div className="record-heading"><h2>{service.title}</h2></div>
     <p className="campaign-meta"><span><MapPin size={14} />{campaign.region}</span><span>{campaign.interested + campaign.committed + campaign.confirmed} in the pool</span></p>
     <CampaignFlow campaign={campaign} offers={visibleOffers} review={visibleOffers.length > 0 && <div className="flow-offers">
-      {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} />)}
+      {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
     </div>} />
-    {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && <button className="button secondary" disabled={busy} onClick={() => void run({ type: 'withdraw', campaign: campaign.id }, 'Request withdrawn.')}>Withdraw</button>}
+    {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final && <button className="button secondary" disabled={busy || working} onClick={() => void start(async () => {
+      if (reserved) await unreserve(reserved);
+      return run({ type: 'withdraw', campaign: campaign.id }, 'Request withdrawn.');
+    }, 'Request withdrawn.')}>Withdraw</button>}
+    <WalletStep step={step} />
   </article>;
 }
 
@@ -122,6 +150,7 @@ export function Campaigns(props: Props) {
       {!props.provider && <button className="button primary" disabled={!props.data.agent?.active} onClick={() => setJoin(true)}><Users size={16} /> Join campaign</button>}
     </SectionTitle>
     <AgentStatus {...props} />
+    {!props.provider && <BalancePanel />}
     {props.provider && !props.data.policy && <Link className="button secondary" href="/provider/services">Set catalog rules <ChevronRight size={15} /></Link>}
     {campaigns.length > 1 && <div className="campaign-picker" role="group" aria-label="Choose a campaign">{campaigns.map(item =>
       <button key={item.id} type="button" className="button secondary" aria-pressed={campaign.id === item.id} onClick={() => setSelected(item.id)}>
@@ -159,59 +188,18 @@ export function Catalog(props: Props) {
   </>;
 }
 
-function TicketDialog({ booking, getToken, onClose }: { booking: Booking; getToken?: Props['getToken']; onClose: () => void }) {
-  const [qr, setQr] = useState('');
-  const [signature, setSignature] = useState('');
-  const [state, setState] = useState('Signing ticket…');
-  useEffect(() => {
-    let active = true;
-    void QRCode.toDataURL(`${window.location.origin}/ticket/${booking.id}`, { margin: 1, width: 220 }).then(value => { if (active) setQr(value); });
-    async function load() {
-      try {
-        const token = await getToken?.();
-        const response = await fetch('/api/bios/ticket', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ id: booking.id }),
-        });
-        const data = await response.json();
-        if (active) {
-          setState(response.ok ? 'BIOS-signed ticket' : data.error);
-          if (response.ok) setSignature(data.ticket);
-        }
-      } catch { if (active) setState('Signature unavailable'); }
-    }
-    void load();
-    return () => { active = false; };
-  }, [booking.id, getToken]);
-  return <Modal title="Booking ticket" description={`${booking.providerName} · ${appointment(booking.appointmentAt)}`} onClose={onClose}>
-    <div className="booking-ticket">
-      {qr && <Image src={qr} unoptimized width={220} height={220} alt="QR code to redeem this booking" />}
-      <b>{thb(booking.price)} · Pay at lab</b><small>{booking.id}</small>
-      <p>{booking.status === 'Booked' ? 'Show this QR at the lab to redeem.' : 'Redeemed'}</p>
-      <p>{booking.cancellation}</p>
-      <span className="badge">{booking.status === 'Booked' ? state : 'Redeemed'}</span>
-      {signature && <a href={`data:text/plain;charset=utf-8,${encodeURIComponent(signature)}`} download={`bios-ticket-${booking.id}.txt`} className="button secondary">Download signed ticket</a>}
-    </div>
-  </Modal>;
-}
-
-function BookingCard({ booking, provider, run, busy, account, demo, getToken }: Props & { booking: Booking }) {
+function BookingCard({ booking, provider, run, busy, account, pass }: Props & { booking: Booking; pass?: { ok: boolean; problems: string[] } }) {
   const [dialog, setDialog] = useState<'ticket' | 'issue'>();
   const unresolved = booking.issue && !booking.issue.resolvedAt;
   return <article id={booking.id} className="panel content-panel network-booking">
     <div className="record-heading"><h2>{service.title}</h2><span className="badge">{booking.status}</span></div>
     <p>{booking.providerName} · {appointment(booking.appointmentAt)}</p>
-    <div className="campaign-meta"><span>{thb(booking.price)} · Pay at lab</span><span><ShieldCheck size={14} />Both parties approved</span></div>
+    <div className="campaign-meta"><span>{thb(booking.price)}{booking.escrow ? ` · ${usdcText(toUsdc(booking.price))}` : ''}</span><span><ShieldCheck size={14} />Both parties approved</span></div>
     <div className="actions">
-      <button className="button secondary" onClick={() => setDialog('ticket')}><Ticket size={16} /> View ticket</button>
-      <RegistryControl kind="booking" id={booking.id} receipt={booking.registry} demo={demo} getToken={getToken} />
-      {provider && booking.status === 'Booked' && <button className="button primary" disabled={busy} onClick={() => void run({ type: 'deliver', agreement: booking.id }, 'Delivery recorded.')}>Mark delivered</button>}
-      {!provider && booking.status === 'Delivered' && !unresolved && <button className="button primary" disabled={busy} onClick={() => void run({ type: 'complete', agreement: booking.id }, 'Service completed.')}>Confirm delivery</button>}
-      {!provider && booking.result && <button className="button secondary" onClick={async () => {
-        try { await importSample(vault(account), booking.result); useUI.getState().notify('Result saved to Health Vault.'); }
-        catch { useUI.getState().notify('Could not save the result.', true); }
-      }}>Import demo result</button>}
-      {!provider && !booking.issue && <button className="inline-link" onClick={() => setDialog('issue')}>Report issue <ChevronRight size={15} /></button>}
+      {!provider && booking.escrow && <button className="button secondary" onClick={() => setDialog('ticket')}><Ticket size={16} /> View pass</button>}
+      {!provider && booking.escrow && !booking.issue && booking.status !== 'Completed' && <button className="inline-link" onClick={() => setDialog('issue')}>Report issue <ChevronRight size={15} /></button>}
     </div>
+    <EscrowPanel booking={booking} provider={provider} account={account} run={run} busy={busy} pass={pass} />
     {booking.issue && <div className="dispute-box">
       <b>{booking.issue.reason}</b><p>{booking.issue.resolvedAt ? 'Resolved' : booking.issue.response ?? 'Waiting for provider response'}</p>
       <small>{booking.issue.evidence}</small>
@@ -220,12 +208,12 @@ function BookingCard({ booking, provider, run, busy, account, demo, getToken }: 
         const response = new FormData(event.currentTarget).get('response') as Extract<NetworkCommand, { type: 'respond' }>['response'];
         void run({ type: 'respond', agreement: booking.id, response }, 'Response sent.');
       }}>
-        <select name="response" aria-label="Provider response">{['Confirm terms', 'Offer a new appointment', 'Acknowledge price mismatch'].map(value => <option key={value}>{value}</option>)}</select>
+        <select name="response" aria-label="Provider response">{['Confirm terms', 'Offer a new appointment', 'Acknowledge the problem'].map(value => <option key={value}>{value}</option>)}</select>
         <button className="button secondary" disabled={busy}>Respond</button>
       </form>}
       {!provider && unresolved && booking.issue.response && <button className="button secondary" disabled={busy} onClick={() => void run({ type: 'resolve', agreement: booking.id }, 'Issue resolved.')}>Mark resolved</button>}
     </div>}
-    {dialog === 'ticket' && <TicketDialog booking={booking} getToken={getToken} onClose={() => setDialog(undefined)} />}
+    {dialog === 'ticket' && <PassDialog booking={booking} account={account} when={appointment(booking.appointmentAt)} onClose={() => setDialog(undefined)} />}
     {dialog === 'issue' && <Modal title="Report a service issue" description="Share an evidence category with the lab." onClose={() => setDialog(undefined)}>
       <form className="fields" onSubmit={async event => {
         event.preventDefault();
@@ -243,40 +231,35 @@ function BookingCard({ booking, provider, run, busy, account, demo, getToken }: 
 export function Bookings({ issuesOnly = false, fulfillment = false, only, ...props }: Props & { issuesOnly?: boolean; fulfillment?: boolean; only?: string }) {
   const items = props.data.tickets.filter(item => (!only || item.id === only) && (!issuesOnly || item.issue) && (!fulfillment || item.status !== 'Completed'));
   const [scan, setScan] = useState(false);
-  const attempted = useRef('');
+  const [passes, setPasses] = useState<Record<string, { ok: boolean; problems: string[] }>>({});
   const notify = useUI(state => state.notify);
-  const redeem = useCallback(async (id: string) => {
-    const booking = props.data.tickets.find(item => item.id === id);
-    if (!booking) {
-      notify('This ticket is not for this clinic.', true);
-      return false;
-    }
-    if (booking.status !== 'Booked') {
-      notify('Ticket already redeemed.');
-      setScan(false);
-      return true;
-    }
-    const redeemed = await props.run({ type: 'deliver', agreement: id }, 'Ticket redeemed.');
-    if (redeemed) setScan(false);
-    return redeemed;
-  }, [notify, props.data.tickets, props.run]);
+  const tickets = props.data.tickets;
+  /** Checks the lab's own signature and the payment on chain. Nothing starts until the lab clicks. */
+  const check = useCallback(async (id: string, url: string) => {
+    setScan(false);
+    const booking = tickets.find(item => item.id === id);
+    if (!booking) return notify('This pass is not for this lab.', true);
+    let problems: string[];
+    try { problems = await checkScannedPass(url, booking); }
+    catch (error) { problems = [walletError(error)]; }
+    setPasses(previous => ({ ...previous, [id]: { ok: problems.length === 0, problems } }));
+    if (problems.length) notify(problems[0], true);
+  }, [notify, tickets]);
 
+  const linked = Boolean(only && props.provider && tickets.some(item => item.id === only));
   useEffect(() => {
-    if (!only || !props.provider) return;
-    const booking = props.data.tickets.find(item => item.id === only);
-    if (!booking || booking.status !== 'Booked' || attempted.current === booking.id) return;
-    attempted.current = booking.id;
-    void redeem(booking.id);
-  }, [only, props.data.tickets, props.provider, redeem]);
+    if (linked && only && window.location.hash) void check(only, window.location.href);
+    // Once per opened link. `check` changes with every store update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linked, only]);
 
   return <>
     <SectionTitle title={only ? 'Booking ticket' : issuesOnly ? 'Service issues' : fulfillment ? 'Fulfillment' : 'Bookings'}>
-      {fulfillment && props.provider && <button className="button primary" type="button" onClick={() => setScan(true)}><ScanLine size={16} /> Scan ticket</button>}
+      {fulfillment && props.provider && <button className="button primary" type="button" onClick={() => setScan(true)}><ScanLine size={16} /> Scan pass</button>}
     </SectionTitle>
-    {only && items[0] && <p className="muted">{items[0].status === 'Booked' ? (props.provider ? 'Redeeming ticket…' : 'Show this QR at the lab to redeem.') : 'Redeemed'}</p>}
-    {items.length ? <div className="two-col">{items.map(booking => <BookingCard key={booking.id} booking={booking} {...props} />)}</div> :
-      <Empty title={issuesOnly ? 'No open issues' : 'No bookings yet'} detail={issuesOnly ? 'Reports appear here.' : fulfillment ? 'Scan a member QR to redeem a booking.' : 'Confirmed offers become bookings.'} />}
-    {scan && <TicketScan onScan={redeem} onClose={() => setScan(false)} />}
+    {items.length ? <div className="two-col">{items.map(booking => <BookingCard key={booking.id} booking={booking} pass={passes[booking.id]} {...props} />)}</div> :
+      <Empty title={issuesOnly ? 'No open issues' : 'No bookings yet'} detail={issuesOnly ? 'Reports appear here.' : fulfillment ? 'Scan a member’s pass to start a booking.' : 'Confirmed offers become bookings.'} />}
+    {scan && <TicketScan onScan={check} onClose={() => setScan(false)} />}
   </>;
 }
 
@@ -294,7 +277,7 @@ export function ProviderHome(props: Props) {
     <div className="two-col">
       <Link className="panel content-panel network-link" href="/provider/negotiations"><Activity size={19} /><span>Quote requests</span><b>{props.data.pending}</b><ArrowRight size={15} /></Link>
       <Link className="panel content-panel network-link" href="/provider/fulfillment"><BadgeCheck size={19} /><span>Bookings to fulfill</span><b>{props.data.tickets.filter(item => item.status === 'Booked').length}</b><ArrowRight size={15} /></Link>
-      <Link className="panel content-panel network-link" href="/provider/fulfillment"><ScanLine size={19} /><span>Scan ticket</span><ArrowRight size={15} /></Link>
+      <Link className="panel content-panel network-link" href="/provider/fulfillment"><ScanLine size={19} /><span>Scan pass</span><ArrowRight size={15} /></Link>
     </div>
   </>;
 }

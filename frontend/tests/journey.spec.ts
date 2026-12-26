@@ -1,4 +1,37 @@
-import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { createWalletClient, http, parseAbi, publicActions, type Address } from 'viem';
+import { foundry } from 'viem/chains';
+
+// Anvil's public test accounts. Anvil signs for them, so the page needs no key.
+const rpc = 'http://127.0.0.1:8545';
+const accounts = {
+  judge: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', lab: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+  member: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', partner: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+} as const;
+const contracts = JSON.parse(readFileSync('packages/protocol/src/chain/deployments.json', 'utf8'))['31337'] as Record<'usdc' | 'treasury' | 'kleros' | 'platform', Address>;
+const local = createWalletClient({ chain: foundry, transport: http(rpc) }).extend(publicActions);
+const usdcOf = (owner: Address) => local.readContract({ address: contracts.usdc, abi: parseAbi(['function balanceOf(address) view returns (uint256)']), functionName: 'balanceOf', args: [owner] });
+const availableOf = (owner: Address) => local.readContract({ address: contracts.treasury, abi: parseAbi(['function available(address) view returns (uint256)']), functionName: 'available', args: [owner] });
+
+/** Stands in for MetaMask. `rejectIn = 3` makes it refuse the third transaction from now, as a member can. */
+async function giveWallet(page: Page, address: Address) {
+  await page.addInitScript(({ address, rpc }) => {
+    const state = window as Window & { ethereum?: unknown; rejectIn?: number };
+    state.ethereum = {
+      async request({ method, params }: { method: string; params?: unknown[] }) {
+        if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [address];
+        if (method === 'eth_sendTransaction' && state.rejectIn && --state.rejectIn === 0) {
+          throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
+        }
+        const reply = await fetch(rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: params ?? [] }) });
+        const { result, error } = await reply.json();
+        if (error) throw Object.assign(new Error(error.message), error);
+        return result;
+      },
+    };
+  }, { address, rpc });
+}
 
 test('Biome Age uses same-date vault results and excludes synthetic data', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -35,11 +68,18 @@ test('Biome Age uses same-date vault results and excludes synthetic data', async
   await expect(estimate.locator('strong')).toHaveText('46yr');
 });
 
-test('two members negotiate and book through a provider', async ({ page: member, browser, baseURL }) => {
+test('two members book, pay through escrow, and one disputes an incomplete report', async ({ page: member, browser, baseURL }) => {
+  test.setTimeout(180000);
   const second = await browser.newContext({ baseURL });
   const lab = await browser.newContext({ baseURL });
   const partner = await second.newPage();
   const provider = await lab.newPage();
+  await Promise.all([giveWallet(member, accounts.member), giveWallet(partner, accounts.partner), giveWallet(provider, accounts.lab)]);
+  const sent: string[] = [];
+  for (const page of [member, partner, provider]) page.on('request', request => {
+    if (request.url().includes('/api/bios/') && request.method() === 'POST') sent.push(request.postData() ?? '');
+  });
+  const start = { member: await usdcOf(accounts.member), partner: await usdcOf(accounts.partner), lab: await usdcOf(accounts.lab), platform: await usdcOf(contracts.platform) };
   const go = (page: typeof member, path: string) => page.goto(path);
   const click = (page: typeof member, name: string) => page.getByRole('button', { name, exact: true }).click();
   const campaign = (page: typeof member) => page.locator('.campaign-card').filter({ hasText: 'Chiang Mai' }).first();
@@ -74,7 +114,6 @@ test('two members negotiate and book through a provider', async ({ page: member,
   await suggestion.getByRole('button', { name: 'Deal with Bios demo clinic' }).click();
   await expect(member).toHaveURL(/\/campaigns$/);
   await expect(campaign(member).getByText('Waiting for the group')).toBeVisible();
-  await expect(provider.getByText('Waiting for the group')).toHaveCount(0);
   await go(member, '/health');
   await expect(member.getByRole('link', { name: 'Agent is still on the deal' })).toBeVisible();
   await go(provider, '/provider/dashboard');
@@ -85,42 +124,101 @@ test('two members negotiate and book through a provider', async ({ page: member,
   await join(partner);
   await expect(campaign(member).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(partner).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
-  await expect(campaign(member).locator('.flow-offers').getByRole('button', { name: 'Review' })).toBeVisible();
+  await expect(campaign(member).getByText('Waiting for the lab to publish')).toBeVisible();
+  await click(provider, 'Publish offer');
+  await dialog(provider).getByRole('button', { name: 'Publish offer' }).click();
+  await expect(campaign(provider).getByText('0 of 2 reserved')).toBeVisible();
+
+  // The member deposits, refuses the reservation, then tries again. Only one deposit may happen.
   await click(member, 'Review');
-  await member.getByRole('checkbox', { name: 'Allow synthetic result delivery' }).check();
-  await click(member, 'Approve terms');
+  await member.evaluate(() => { (window as Window & { rejectIn?: number }).rejectIn = 3; });
+  await click(member, 'Reserve and approve');
+  await expect(member.getByText('You rejected the wallet request. Nothing was sent.')).toBeVisible();
+  expect(await availableOf(accounts.member)).toBeGreaterThan(0n);
+  await click(member, 'Reserve and approve');
+  await expect(campaign(member).getByText('1 of 2 reserved')).toBeVisible();
   await expect(provider.getByRole('button', { name: 'Review bookings' })).toHaveCount(0);
   await click(partner, 'Review');
-  await click(partner, 'Approve terms');
+  await click(partner, 'Reserve and approve');
   await click(provider, 'Review bookings');
-  await click(provider, 'Confirm bookings');
+  await click(provider, 'Close group and sign tickets');
   await expect(campaign(provider).getByText('Agreement confirmed')).toBeVisible();
-  await go(member, '/agreements');
-  await expect(member.getByText('Booked', { exact: true })).toBeVisible();
-  await click(member, 'View ticket');
-  await expect(dialog(member).getByText('BIOS-signed ticket')).toBeVisible();
-  await member.keyboard.press('Escape');
-  const ticket = (await (await member.request.get('/api/bios/state')).json()).network.tickets[0];
-  await go(provider, '/ticket/' + ticket.id);
-  await expect(provider.getByRole('heading', { name: 'Booking ticket', exact: true })).toBeVisible();
-  await expect(provider.getByText('Redeemed', { exact: true }).first()).toBeVisible();
-  await go(partner, '/ticket/' + ticket.id);
-  await expect(partner.getByText('No bookings yet', { exact: true })).toBeVisible();
 
-  await go(provider, '/provider/fulfillment');
-  await expect(provider.getByRole('button', { name: 'Scan ticket', exact: true })).toBeVisible();
-  await go(member, '/agreements');
-  await expect(member.getByText('Delivered', { exact: true })).toBeVisible();
-  await click(member, 'Import demo result');
-  await click(member, 'Report issue');
-  await click(member, 'Send report');
-  await go(provider, '/provider/disputes');
-  await click(provider, 'Respond');
-  await click(member, 'Mark resolved');
+  const bookingOf = async (page: typeof member) => (await (await page.request.get('/api/bios/state')).json()).network.tickets[0];
+  const { id, price } = await bookingOf(member);
+  const amount = BigInt(price) * 10n;
+  expect(await usdcOf(accounts.member)).toBe(start.member - amount);
+  const status = (page: typeof member) => page.getByRole('status', { name: 'Escrow status' });
+
+  async function payAndStart(page: typeof member) {
+    await go(page, '/agreements');
+    await expect(status(page)).toHaveText('Awaiting payment');
+    await click(page, 'View pass');
+    await expect(dialog(page).getByText('Signed by the lab')).toBeVisible();
+    const pass = (await dialog(page).getByRole('link', { name: 'Pass link' }).getAttribute('href'))!;
+    await page.keyboard.press('Escape');
+    await go(provider, '/provider/fulfillment');
+    await go(provider, pass);
+    await expect(provider.locator('.escrow-panel').getByText('Not paid into escrow yet')).toBeVisible();
+    await click(page, 'Pay into escrow');
+    await expect(status(page)).toHaveText('Paid into escrow');
+    await go(provider, '/provider/fulfillment');
+    await go(provider, pass);
+    await expect(provider.getByText('Valid pass. The payment is in escrow.')).toBeVisible();
+    await click(provider, 'Start service');
+    await expect(status(provider)).toHaveText('Service started');
+    await click(provider, 'Send report');
+  }
+
+  // Normal booking: a complete report, then the lab is paid.
+  await payAndStart(member);
+  await click(provider, 'Sign and send');
+  await click(member, 'Check and save report');
+  await expect(member.getByText('All 5 tests delivered.')).toBeVisible();
   await click(member, 'Confirm delivery');
+  await expect(status(member)).toHaveText('Lab paid');
   await expect(member.getByText('Completed', { exact: true })).toBeVisible();
+  const fee = amount * 500n / 10000n;
+  expect(await usdcOf(accounts.lab)).toBe(start.lab + amount - fee);
+  expect(await usdcOf(contracts.platform)).toBe(start.platform + fee);
   await go(member, '/health');
   await expect(member.getByText('Synthetic fulfillment report')).toBeVisible();
+  await go(partner, '/ticket/' + id);
+  await expect(partner.getByText('No bookings yet', { exact: true })).toBeVisible();
+
+  // Disputed booking: one test is missing. They talk first, then the member goes to the (simulated) court.
+  await payAndStart(partner);
+  await dialog(provider).getByLabel('Tests in this report').selectOption('LDL');
+  await click(provider, 'Sign and send');
+  await click(partner, 'Check and save report');
+  await expect(partner.getByText('4 of 5 tests delivered. Missing: LDL.')).toBeVisible();
+  await expect(partner.getByRole('button', { name: 'Open simulated court dispute' })).toHaveCount(0);
+  await click(partner, 'Report issue');
+  await click(partner, 'Send report');
+  await go(provider, '/provider/disputes');
+  await click(provider, 'Respond');
+  await expect(partner.getByText('Confirm terms')).toBeVisible();
+  await click(partner, 'Open simulated court dispute');
+  const evidence = dialog(partner).locator('.public-evidence');
+  await expect(evidence).toContainText('Tests in the report, according to the member: 4');
+  await expect(evidence).not.toContainText(/LDL|Glucose/);
+  await click(partner, 'Open dispute');
+  await expect(status(partner)).toHaveText('In dispute');
+  await expect(partner.getByText('This is not a real Kleros case.')).toBeVisible();
+
+  const dispute = (await local.getContractEvents({ address: contracts.kleros, abi: parseAbi(['event DisputeCreation(uint256 indexed _disputeID, address indexed _arbitrable)']), eventName: 'DisputeCreation', fromBlock: 0n })).at(-1);
+  const hash = await local.writeContract({ account: accounts.judge, address: contracts.kleros, abi: parseAbi(['function giveRuling(uint256 disputeId, uint256 ruling)']), functionName: 'giveRuling', args: [dispute?.args._disputeID ?? 0n, 1n] });
+  await local.waitForTransactionReceipt({ hash });
+  await expect(status(partner)).toHaveText('Refunded', { timeout: 15000 });
+  expect(await availableOf(accounts.partner)).toBe(amount);
+
+  // Results and test names never reach our server in a readable form.
+  expect(sent.some(body => body.includes('"type":"deliver"'))).toBe(true);
+  // Encrypted fields are random letters that can spell "LDL" by chance, so they are checked for format and then left out.
+  for (const body of sent) {
+    const readable = body.replace(/"(sealed|report)":"[\w-]{100,}"/g, '');
+    expect(readable).not.toMatch(/"(sealed|report)":|Glucose|HbA1c|LDL|HDL|Creatinine|collectedAt/i);
+  }
   await second.close();
   await lab.close();
 });

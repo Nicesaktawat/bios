@@ -1,6 +1,5 @@
 // A real local chain with Noon's contracts, one lab and one member. Mock USDC and a mock court.
 import { LOCAL_CHAIN_ID, getDeployment } from "@plc/protocol/chain";
-import { mkdirSync } from "node:fs";
 import { journey } from "../../protocol/src/chain/scripts/journey.ts";
 import { localAccounts, startLocalChain } from "../../protocol/src/chain/scripts/local-chain.ts";
 import { newTicket, type Details, type Ticket } from "../src/index.ts";
@@ -8,7 +7,6 @@ import { newTicket, type Details, type Ticket } from "../src/index.ts";
 export const details: Details = { labName: "Lab 1 (synthetic)", service: "ตรวจน้ำตาล + HbA1c", items: ["glucose_fasting", "hba1c"] };
 
 export async function localWorld(port: number) {
-  mkdirSync(new URL("../../../contracts/deployments", import.meta.url), { recursive: true }); // missing on a fresh clone
   const chain = await startLocalChain(port);
   const { lab, members } = localAccounts;
   const member = members[0]!;

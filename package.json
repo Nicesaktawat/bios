@@ -18,7 +18,7 @@
     "build": "npm run build -w @bios/backend && npm run build -w @bios/frontend",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:chain": "bun test",
+    "test:chain": "bun test contracts packages apps",
     "typecheck": "tsc --noEmit",
     "contracts:build": "bun run --cwd contracts build",
     "contracts:test": "bun run --cwd contracts test",
