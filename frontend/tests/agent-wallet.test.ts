@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NetworkView } from '@bios/backend/network';
-import { nextTask } from '../src/lib/agent-wallet';
+import { nextTask, waitingFor } from '../src/lib/agent-wallet';
+import { disputeWarning } from '../src/lib/escrow';
 import { withFeeRoom } from '../src/lib/wallet';
 
 const address = '0xAbababababababababababababababababababab' as const;
@@ -44,4 +45,26 @@ test('transactions get room for a rising fee, and other requests stay untouched'
   await provider.request({ method: 'eth_sendTransaction', params: [{ to: address }] });
   await provider.request({ method: 'eth_chainId' });
   expect(seen).toEqual([{ method: 'eth_sendTransaction', params: [{ to: address, maxFeePerGas: '0x68e7780', maxPriorityFeePerGas: '0x989680' }] }, { method: 'eth_chainId', params: undefined }]);
+});
+
+test('a waiting agent says why, and what to do', () => {
+  const why = (data: NetworkView, over: object = {}, spendable = 1_000_000n, provider = false) => waitingFor(data, provider, { ...wallet, on: true, ...over }, spendable, now);
+  expect(why(view([offer()]), { limit: 5000 })).toBe('Stopped: the price is 0.12 USDC, but your agent may pay at most 0.05 USDC. Press Pause, then Set up agent to raise it.');
+  expect(why(view([offer({ price: 16000 })]))).toContain('above your budget of 0.15 USDC');
+  expect(why(view([offer()]), {}, 119_999n)).toContain('does not have enough left');
+  expect(why(view([offer({ chain: undefined })]))).toBe('On. Waiting for Lab to publish the price.');
+  expect(why(view([offer()]), { on: false })).toContain('Press Resume');
+  expect(why(view([offer()], { agent: { active: false } }))).toContain('Connect to the network');
+  expect(why(view([offer()]))).toContain('Watching for the next step');
+  expect(why(view([offer({ committed: 1 })]), {}, 0n, true)).toContain('1 of 2 members have reserved');
+  const mine = (address: string) => view([offer()], { campaigns: [{ closesAt: 2000, offered: [offer()], mine: { status: 'Committed', budget: 15000, payment: { wallet: address } } }] });
+  expect(why(mine(`0x${'1'.repeat(40)}`))).toContain('your agent will not pay');
+  expect(why(mine(address))).toContain('Your place is reserved');
+});
+
+test('a dispute about a complete report comes with a warning, not a ban', () => {
+  expect(disputeWarning('incomplete', { ordered: 5, delivered: 5 })).toContain('all 5 of 5 tests');
+  expect(disputeWarning('incomplete', { ordered: 5, delivered: 4 })).toBeUndefined();
+  expect(disputeWarning('late', { ordered: 5, delivered: 5 })).toBeUndefined();
+  expect(disputeWarning('incomplete')).toBeUndefined();
 });

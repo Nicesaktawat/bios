@@ -51,6 +51,36 @@ export function nextTask(data: NetworkView, provider: boolean, wallet: Pick<Agen
   return booking && { kind: 'pay', booking, text: `Paying ${booking.providerName} into escrow` };
 }
 
+const usdc = (price: number) => `${price / 100_000} USDC`;
+
+/** Why the agent is not acting, and what the user can do about it. `spendable` is what it holds, in USDC units. */
+export function waitingFor(data: NetworkView, provider: boolean, wallet: Pick<AgentWallet, 'address' | 'limit' | 'on'>, spendable: bigint | undefined, now: number) {
+  const watching = 'On. Watching for the next step while BIOS is open.';
+  if (!data.agent?.active) return 'Waiting. Connect to the network first.';
+  const task = nextTask(data, provider, wallet, new Set(), now);
+  // Payments are left out: only the chain knows whether a booking is already paid.
+  if (!wallet.on) return task && task.kind !== 'pay' ? `Paused. Press Resume to continue. Next: ${task.text}.` : 'Paused';
+  const own = (address?: string) => address?.toLowerCase() === wallet.address.toLowerCase();
+  for (const { closesAt, offered, mine, dealing } of data.campaigns) {
+    if (closesAt <= now) continue;
+    const offer = offered.filter(item => item.deadline > now).sort((x, y) => x.price - y.price)[0];
+    if (provider) {
+      if (!offer?.chain || offer.confirmed) continue;
+      if (!own(offer.chain.lab)) return 'On, but this price was published from another wallet. Confirm the bookings yourself.';
+      if (offer.committed < offer.threshold) return `On. The price is published. ${offer.committed} of ${offer.threshold} members have reserved.`;
+    } else if (mine?.status === 'Committed') {
+      return own(mine.payment?.wallet) ? 'On. Your place is reserved. Waiting for the group and the lab.' : 'On, but you reserved with your own wallet, so your agent will not pay for this booking.';
+    } else if (mine?.status === 'Interested') {
+      if (!offer) return dealing ? 'On. The agents are bargaining.' : 'On. Waiting for more members or a lab with a group price.';
+      if (offer.price > mine.budget) return `Stopped: the price is ${usdc(offer.price)}, above your budget of ${usdc(mine.budget)}. Cancel and join again with a higher budget.`;
+      if (offer.price > wallet.limit) return `Stopped: the price is ${usdc(offer.price)}, but your agent may pay at most ${usdc(wallet.limit)}. Press Pause, then Set up agent to raise it.`;
+      if (spendable !== undefined && spendable < BigInt(offer.price) * 10n) return `Stopped: the price is ${usdc(offer.price)}, but your agent does not have enough left. Press Pause, then Set up agent to add money.`;
+      if (!offer.chain) return `On. Waiting for ${offer.providerName} to publish the price.`;
+    }
+  }
+  return watching;
+}
+
 /** Every step checks the chain first, so running one again after a failure does not pay twice. */
 export async function perform(task: Task, wallet: AgentWallet, account: string, step: (text: string) => void) {
   if (task.kind === 'pay') { await pay(task.booking, account); return; }

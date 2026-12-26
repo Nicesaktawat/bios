@@ -6,7 +6,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Bot } from 'lucide-react';
 import { parseUnits } from 'viem';
 import type { NetworkCommand, NetworkView, Talk } from '@bios/backend/network';
-import { agentStore, emptyAgent, fundAgent, nextTask, perform } from '@/lib/agent-wallet';
+import { agentStore, emptyAgent, fundAgent, nextTask, perform, waitingFor } from '@/lib/agent-wallet';
 import { balances, usdcText } from '@/lib/escrow';
 import { chainId, setAgentKey, walletError } from '@/lib/wallet';
 import { useWalletAction, WalletStep } from './escrow-ui';
@@ -75,7 +75,7 @@ export function AgentWalletPanel({ data, provider, account }: Omit<Props, 'run'>
       setAdding(false);
     }, 'Your agent is working.');
   }
-  const status = issue || (now ? `${now}…` : wallet?.on ? 'On. Watching for the next step while BIOS is open.' : wallet ? 'Paused' : provider
+  const status = issue || (now ? `${now}…` : wallet ? waitingFor(data, provider, wallet, left && left.wallet + left.available, Date.now()) : provider
     ? 'Let your agent publish the agreed price and sign the bookings.' : 'Let your agent reserve and pay for you. It can only spend what you give it.');
   return <section className="panel content-panel" aria-label="Agent wallet">
     <div className="network-agent agent-wallet">

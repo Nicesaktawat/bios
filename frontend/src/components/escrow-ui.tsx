@@ -6,7 +6,7 @@ import type { Address } from 'viem';
 import { ExternalLink, Scale, Wallet } from 'lucide-react';
 import { passQr } from '@plc/trust';
 import { service, type NetworkCommand } from '@bios/backend/network';
-import { act, agreementOf, balances, collectPayment, deliverReport, disputeReason, openPass, openReport, pay, acceptDelivery, prepare, reclaim, simulatedCourt, startService, usdcText, withdrawAll, type Agreement, type Booking } from '@/lib/escrow';
+import { act, agreementOf, balances, collectPayment, deliverReport, disputeReason, disputeWarning, openPass, openReport, pay, acceptDelivery, prepare, reclaim, simulatedCourt, startService, usdcText, withdrawAll, type Agreement, type Booking } from '@/lib/escrow';
 import { importLabReport, vault } from '@/lib/health';
 import { connect, walletError } from '@/lib/wallet';
 import { Modal, useUI } from './ui';
@@ -147,7 +147,7 @@ function DeliverDialog({ booking, account, run, onClose }: Pick<PanelProps, 'boo
 
 function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<PanelProps, 'booking' | 'account'> & { deadline: bigint; courtName: string; onClose: () => void }) {
   const { step, start, working } = useWalletAction();
-  const [ready, setReady] = useState<{ request: Parameters<typeof act>[1]; text: string; summary: string }>();
+  const [ready, setReady] = useState<{ request: Parameters<typeof act>[1]; text: string; summary: string; warning?: string }>();
   const [failure, setFailure] = useState('');
   useEffect(() => {
     let active = true;
@@ -156,7 +156,7 @@ function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<
       const request = { action: 'dispute', reason: disputeReason[booking.issue!.reason] ?? 'incomplete',
         ...(report ? { tests: { ordered: report.ordered, delivered: report.delivered } } : {}) } as const;
       const { publicEvidence, transaction } = await prepare(booking, request);
-      if (active) setReady({ request, text: publicEvidence!.description, summary: transaction.summary });
+      if (active) setReady({ request, text: publicEvidence!.description, summary: transaction.summary, warning: disputeWarning(request.reason, report) });
     })().catch(error => { if (active) setFailure(walletError(error)); });
     return () => { active = false; };
     // Prepared once, for exactly what the member reviews here.
@@ -164,6 +164,7 @@ function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<
   }, []);
   return <Modal title={`Open ${courtName} dispute`} description={`Jurors decide who gets the escrowed payment. Open it before ${dateTime(deadline)}.`} onClose={() => { if (!working) onClose(); }}>
     {failure ? <p role="alert">{failure}</p> : ready ? <>
+      {ready.warning && <p role="alert"><b>{ready.warning}</b></p>}
       <p>{ready.summary}.</p>
       <p><b>Everyone will be able to read this, forever:</b></p>
       <pre className="public-evidence">{ready.text}</pre>

@@ -237,6 +237,7 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   const evidence = dialog(partner).locator('.public-evidence');
   await expect(evidence).toContainText('Tests in the report, according to the member: 4');
   await expect(evidence).not.toContainText(/LDL|Glucose/);
+  await expect(dialog(partner).getByRole('alert')).toHaveCount(0);
   await click(partner, 'Open dispute');
   await expect(status(partner)).toHaveText('In dispute');
   await expect(partner.getByText('This is not a real Kleros case.')).toBeVisible();
@@ -320,6 +321,23 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   expect(await prompts(member)).toBe(2);
   expect(await prompts(partner)).toBe(2);
   expect(await prompts(provider)).toBe(1);
+
+  // Jamie complains about a complete report. The app warns, but leaves the decision to Jamie.
+  const booking = partner.locator('.network-booking').first(); // newest first; Jamie also has the refunded one
+  await booking.getByRole('button', { name: 'View pass' }).click();
+  const pass = (await partner.getByRole('link', { name: 'Pass link' }).getAttribute('href'))!;
+  await partner.keyboard.press('Escape');
+  await provider.goto(pass);
+  await click(provider, 'Start service');
+  await click(provider, 'Send report');
+  await click(provider, 'Sign and send');
+  await expect(booking.getByRole('button', { name: 'Check and save report' })).toBeVisible({ timeout: 30000 });
+  await booking.getByRole('button', { name: 'Report issue' }).click();
+  await click(partner, 'Send report');
+  await click(partner, 'Open simulated court dispute');
+  await expect(partner.getByRole('dialog').getByRole('alert')).toContainText('You received all 5 of 5 tests');
+  await expect(partner.getByRole('button', { name: 'Open dispute', exact: true })).toBeEnabled();
+  await partner.keyboard.press('Escape');
 
   // What the agent did not spend comes back to the wallet that funded it.
   await member.goto('/campaigns');

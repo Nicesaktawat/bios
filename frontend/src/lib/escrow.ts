@@ -36,6 +36,12 @@ export const disputeReason: Record<typeof issueKinds[number], DisputeReason> = {
   'Service incomplete': 'incomplete', 'Wrong service': 'wrong_service', 'Late delivery': 'late', 'Not delivered': 'not_delivered',
 };
 
+/** Jurors can see these counts too. A member may still open the case, but should know the risk first. */
+export function disputeWarning(reason: DisputeReason, tests?: { ordered: number; delivered: number }) {
+  if (!tests || tests.delivered < tests.ordered || (reason !== 'incomplete' && reason !== 'not_delivered')) return;
+  return `You received all ${tests.ordered} of ${tests.ordered} tests, so the lab may win this case. You do not get the court fee back, whoever wins.`;
+}
+
 function escrowOf(booking: Booking): Escrow {
   if (!booking.escrow) throw new Error('This booking was made before escrow payments.');
   return booking.escrow;
