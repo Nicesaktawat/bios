@@ -66,7 +66,7 @@ export const listPendingDeals = internalQuery({
 });
 
 export const commitDeal = internalMutation({
-  args: { campaign: v.string(), provider: v.string(), initial: v.number(), counter: v.number(), final: v.number() },
+  args: { campaign: v.string(), provider: v.string(), initial: v.number(), counter: v.number(), final: v.number(), rules: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const state = await readNetwork(ctx);
     const before = JSON.parse(JSON.stringify(state)) as typeof state;

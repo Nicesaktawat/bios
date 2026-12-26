@@ -89,7 +89,7 @@ There is no central backend. `chain-feed` can be switched off and the journey st
 | 6 | The chain gets salted commitments, `keccak256(salt, digest)` with a random 32-byte salt, never a plain hash of a report. | Lab values are guessable, so plain hashes leak. |
 | 7 | Real Kleros V2 on Arbitrum Sepolia, with a mock arbitrator for local tests. | It is the only V2 testnet with a full deployment, so the dispute can be real. |
 | 9 | Agent reasoning stays on the member's machine and never enters `chain-feed`. | It can reveal health information. |
-| 8 | Test USDC at a demo scale of 1 USDC = THB 1,000. Tiers are 1.50, 1.30 and 1.10 USDC. | Testnet USDC is limited. Label the scale in the UI. |
+| 8 | The app shows and charges small demo prices in test USDC, with a list price of 1.50 USDC. | Testnet USDC is limited. The UI labels them as testnet demo prices. The store and the agents' prompts still count 1 USDC as THB 1,000, which users never see. |
 
 ## 3. Contracts
 

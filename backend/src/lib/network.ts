@@ -50,7 +50,7 @@ export type Payment = { wallet: string; commitment: string; publicKey: string };
 type Demand = { id: string; owner: string; campaign: string; budget: number; expiresAt: number; status: 'Interested' | 'Committed' | 'Confirmed' | 'Withdrawn'; offer?: string; approvedAt?: number; clinic?: string; payment?: Payment };
 export type ClinicListing = { id: string; name: string; standard: number; threshold: number; region: Region; windows: Window[]; interested: number };
 export type Campaign = { id: string; agent: string; serviceId: typeof service.id; region: Region; window: Window; closesAt: number; rfq: boolean };
-export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number; chain?: { id: string; lab: string } };
+export type Offer = { id: string; campaign: string; provider: string; providerName: string; price: number; standard: number; capacity: number; threshold: number; deadline: number; appointmentAt: number; round: number; rules?: boolean; chain?: { id: string; lab: string } };
 export type Issue = { reason: typeof issueKinds[number]; evidence: typeof issueEvidence[number]; openedAt: number; response?: string; resolvedAt?: number };
 export type Booking = {
   id: string; campaign: string; offer: string; member: string; provider: string; providerName: string;
@@ -71,6 +71,8 @@ export type NetworkView = {
   policy: Policy | null;
   campaigns: Array<Campaign & {
     interested: number; committed: number; confirmed: number;
+    /** A lab can still give this group a price. */
+    dealing: boolean;
     offered: Array<Offer & { committed: number; confirmed: number; queue: Array<Payment & { id: string }> }>;
     mine?: { status: Demand['status']; offer?: string; budget: number; clinic?: string; payment?: Payment }; timeline: Array<Omit<Message, 'provider'>>;
   }>;
@@ -120,7 +122,11 @@ export type DealBrief = {
   campaign: string; provider: string; providerName: string; standard: number; minimum: number;
   capacity: number; threshold: number; groupSize: number; budgetCeiling: number; round: number;
 };
-export type DealResult = { campaign: string; provider: string; initial: number; counter: number; final: number };
+/** `rules` marks a price that came from fixed rules because the model was unavailable. */
+export type DealResult = { campaign: string; provider: string; initial: number; counter: number; final: number; rules?: boolean };
+
+/** A group price must be at least 5% below the list price, in whole baht. Otherwise it is not a group price. */
+export const highestGroupPrice = (standard: number) => Math.floor(standard * 0.95 / 100) * 100;
 
 function negotiationContext(state: NetworkState, now: number) {
   const activeProviders = new Set(state.agents.filter(agent => agent.active && agent.role === 'provider').map(agent => agent.owner));
@@ -147,7 +153,7 @@ export function openNegotiations(state: NetworkState, now: number) {
       const capacity = available(state, policy.id);
       const matches = fits(policy, campaign) && capacity >= policy.threshold;
       const honored = eligible.some(item => item.offer === active.id && ['Committed', 'Confirmed'].includes(item.status));
-      const valid = matches && active.price >= policy.minimum && active.price <= policy.standard &&
+      const valid = matches && active.price >= policy.minimum && active.price <= highestGroupPrice(policy.standard) &&
         active.capacity <= capacity && active.threshold === policy.threshold;
       if (!honored && !valid) active.deadline = now;
     }
@@ -168,6 +174,7 @@ export function pendingDeals(state: NetworkState, now: number): DealBrief[] {
       const capacity = available(state, policy.id);
       const ceiling = budgets[policy.threshold - 1];
       if (!fits(policy, campaign) || capacity < policy.threshold || ceiling === undefined || ceiling < policy.minimum) continue;
+      if (policy.minimum > highestGroupPrice(policy.standard)) continue; // this lab cannot give a discount
       deals.push({
         campaign: campaign.id, provider: policy.id, providerName: policy.name ?? 'Clinic',
         standard: policy.standard, minimum: policy.minimum, capacity, threshold: policy.threshold,
@@ -188,30 +195,30 @@ export function recordDeal(state: NetworkState, deal: DealResult, now: number) {
   const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.round(value)));
   const initial = clamp(deal.initial, policy.minimum, policy.standard);
   const counter = clamp(deal.counter, 100, Math.min(brief.budgetCeiling, policy.standard));
-  const final = clamp(deal.final, policy.minimum, Math.min(policy.standard, brief.budgetCeiling));
+  const final = clamp(deal.final, policy.minimum, Math.min(highestGroupPrice(policy.standard), brief.budgetCeiling));
   const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
   const id = `${campaign.id}/${policy.id}/${previous.length + 1}`;
-  if (final < policy.standard) {
-    state.messages.push({ id: `${id}/initial`, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: initial });
-    state.messages.push({ id: `${id}/counter`, campaign: campaign.id, provider: policy.id, role: 'collective', type: 'Counter', at: now, price: counter });
-  }
+  state.messages.push({ id: `${id}/initial`, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: initial });
+  state.messages.push({ id: `${id}/counter`, campaign: campaign.id, provider: policy.id, role: 'collective', type: 'Counter', at: now, price: counter });
   state.offers.push({
     id, campaign: campaign.id, provider: policy.id, providerName: brief.providerName, price: final, standard: policy.standard,
     capacity: brief.capacity, threshold: policy.threshold, deadline: campaign.closesAt,
-    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: final < policy.standard ? 2 : 1,
+    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: 2, ...(deal.rules ? { rules: true } : {}),
   });
   state.messages.push({ id, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: final });
 }
 
+/** A price from fixed rules, used when the model is unavailable and in tests. */
+export function ruleDeal(brief: DealBrief): DealResult {
+  const middle = Math.floor((brief.standard + brief.minimum) / 2);
+  const final = brief.budgetCeiling >= middle ? middle : brief.minimum;
+  const counter = Math.max(100, Math.min(final, Math.floor(brief.standard * 0.72)));
+  return { campaign: brief.campaign, provider: brief.provider, initial: brief.standard, counter, final, rules: true };
+}
+
 export function settleRuleDeals(state: NetworkState, now: number) {
   openNegotiations(state, now);
-  for (const brief of pendingDeals(state, now)) {
-    const middle = Math.floor((brief.standard + brief.minimum) / 2);
-    const final = brief.threshold === 1 && brief.budgetCeiling >= brief.standard ? brief.standard :
-      brief.budgetCeiling >= middle ? middle : brief.minimum;
-    const counter = Math.max(100, Math.min(final, Math.floor(brief.standard * 0.72)));
-    recordDeal(state, { campaign: brief.campaign, provider: brief.provider, initial: brief.standard, counter, final }, now);
-  }
+  for (const brief of pendingDeals(state, now)) recordDeal(state, ruleDeal(brief), now);
 }
 
 export function reconcileNegotiations(state: NetworkState, now: number) {
@@ -223,6 +230,7 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
   const policy = provider && state.policies.some(item => item.id === actor.id) ? provisionedPolicy(state, actor) : null;
   const agent = state.agents.find(item => item.owner === actor.id);
   const campaigns: NetworkView['campaigns'] = [];
+  const deals = pendingDeals(state, now).filter(item => !provider || item.provider === actor.id);
   for (const campaign of state.campaigns) {
     const mine = state.demands.find(item => item.campaign === campaign.id && item.owner === actor.id && activeDemand(item, now));
     if (provider && (!campaign.rfq || ((!policy || !fits(policy, campaign)) && !state.offers.some(item => item.campaign === campaign.id && item.provider === actor.id)))) continue;
@@ -233,6 +241,7 @@ export function networkView(state: NetworkState, actor: Account, now: number): N
       ...campaign, interested: demand.filter(item => item.status === 'Interested').length,
       committed: demand.filter(item => item.status === 'Committed').length,
       confirmed: demand.filter(item => item.status === 'Confirmed').length,
+      dealing: deals.some(item => item.campaign === campaign.id),
       offered: visibleOffers.map(offer => {
         const queue = demand.filter(item => accepting(item, offer, now));
         const result: NetworkView['campaigns'][number]['offered'][number] = {

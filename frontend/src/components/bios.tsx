@@ -13,6 +13,7 @@ import { Overview } from './overview';
 import { Health, PersonalAgent } from './health';
 import { Bookings, Campaigns, Catalog, ProviderHome, type RunNetwork } from './network';
 import { demoProfiles, type DemoProfile } from '@bios/backend/seed';
+import { requestError } from '@/lib/errors';
 import { Modal, Toast, useUI } from './ui';
 
 const memberNav = [
@@ -107,7 +108,7 @@ function Demo({ route }: { route: string }) {
       notify(message);
       return true;
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Request failed.', true);
+      notify(requestError(error), true);
       return false;
     } finally { setBusy(false); }
   }
@@ -131,7 +132,7 @@ function Connected({ route }: { route: string }) {
       notify(message);
       return true;
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Request failed.', true);
+      notify(requestError(error), true);
       return false;
     } finally { setBusy(false); }
   }

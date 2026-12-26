@@ -9,9 +9,9 @@ import { defaultPolicy, issueEvidence, issueKinds, regions, service, windows, ty
 import { vault } from '@/lib/health';
 import { checkScannedPass, confirmGroup, deadlines, publishOffer, reserve, toUsdc, unreserve, usdcText } from '@/lib/escrow';
 import { walletError } from '@/lib/wallet';
-import { Empty, Modal, money, SectionTitle, useUI } from './ui';
+import { budgetOf, Empty, MAX_PRICE, Modal, money, PRICE_UNITS, SectionTitle, toPrice, useUI } from './ui';
 import { RegistryControl } from './registry';
-import { CampaignFlow } from './campaign-flow';
+import { CampaignFlow, MemberSteps } from './campaign-flow';
 import { BalancePanel, dateTime, EscrowPanel, PassDialog, useWalletAction, WalletStep } from './escrow-ui';
 const TicketScan = dynamic(() => import('./ticket-scan').then(mod => mod.TicketScan), { ssr: false });
 
@@ -21,7 +21,6 @@ type Campaign = NetworkView['campaigns'][number];
 type Offer = Campaign['offered'][number];
 type Booking = NetworkView['tickets'][number];
 type CampaignSelection = Pick<Campaign, 'region' | 'window'>;
-const thb = (amount: number) => money(amount / 100);
 const appointment = (value: number) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' }).format(value) + ' · 08:00–12:00';
 
 export function activeMemberCampaign(campaigns: NetworkView['campaigns']) {
@@ -39,33 +38,36 @@ function AgentStatus({ data, busy, run, demo, getToken }: Props) {
   </div>;
 }
 
-export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = false, clinic, region, window: preferredWindow }: Pick<Props, 'run' | 'busy' | 'account'> & {
+export function JoinCampaign({ run, busy, onClose, onJoined, account, connect = false, clinic, joined = [] }: Pick<Props, 'run' | 'busy' | 'account'> & {
   onClose: () => void; onJoined: (selection: CampaignSelection) => void; connect?: boolean;
-  clinic?: string; region?: typeof regions[number]; window?: typeof windows[number];
+  clinic?: string; joined?: CampaignSelection[];
 }) {
   const profile = useLiveQuery(() => vault(account).questionnaires.get('profile'), [account], null);
   const [submitting, setSubmitting] = useState(false);
-  const budget = Number(profile?.budget);
-  const initialBudget = budget > 0 && budget <= 10000 ? budget : 1500;
+  const initialBudget = budgetOf(profile?.budget);
+  const [region, setRegion] = useState<typeof regions[number]>(regions[0]);
+  const [window, setWindow] = useState<typeof windows[number]>(windows[0]);
+  const already = joined.some(item => item.region === region && item.window === window);
   const description = `${connect ? 'BIOS will connect your network agent. ' : ''}Your agent uses your location, availability and budget to negotiate a quote.`;
   return <Modal title="Join a campaign" description={description} onClose={() => { if (!submitting) onClose(); }}>
     <form className="fields" key={initialBudget} onSubmit={async event => {
       event.preventDefault();
-      if (busy || submitting) return;
+      if (busy || submitting || already) return;
       const fields = new FormData(event.currentTarget);
-      const selection = { region: fields.get('region') as typeof regions[number], window: fields.get('window') as typeof windows[number] };
+      const selection = { region, window };
       setSubmitting(true);
       try {
         if (connect && !await run({ type: 'connect' }, 'Agent connected.')) return;
         const success = await run({ type: 'join', ...selection,
-          budget: Math.round(Number(fields.get('budget')) * 100), consent: true, ...(clinic ? { clinic } : {}) }, 'Your agent is requesting quotes.');
+          budget: toPrice(fields.get('budget')), consent: true, ...(clinic ? { clinic } : {}) }, 'Your agent is requesting quotes.');
         if (success) onJoined(selection);
       } finally { setSubmitting(false); }
     }}>
-      <label>Location<select name="region" defaultValue={region}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Availability<select name="window" defaultValue={preferredWindow}>{windows.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Budget (THB)<input required type="number" name="budget" min="1" max="10000" step="0.01" defaultValue={initialBudget} /></label>
-      <button type="submit" className="button primary" disabled={busy || submitting}>{connect ? 'Connect and join' : 'Approve and join'}</button>
+      <label>Location<select name="region" value={region} onChange={event => setRegion(event.target.value as typeof region)}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>Availability<select name="window" value={window} onChange={event => setWindow(event.target.value as typeof window)}>{windows.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>Budget (USDC)<input required type="number" name="budget" min="0.01" max={MAX_PRICE} step="0.01" defaultValue={initialBudget} /></label>
+      {already && <p role="status">You are already in this group. Close this window to see it, or choose another location or time.</p>}
+      <button type="submit" className="button primary" disabled={busy || submitting || already}>{connect ? 'Connect and join' : 'Approve and join'}</button>
     </form>
   </Modal>;
 }
@@ -78,11 +80,11 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
   const times = deadlines(offer);
   const text = {
     publish: { title: 'Publish offer', button: 'Publish offer', done: 'Offer published. Members can join it now.',
-      detail: `Put this group price on chain: ${thb(offer.price)} (${amount}) each, at least ${offer.threshold} members. You cannot change it afterwards.` },
+      detail: `Put this group price on chain: ${money(offer.price)} each, at least ${offer.threshold} members. You cannot change it afterwards.` },
     approve: { title: 'Approve offer', button: 'Reserve and approve', done: 'Offer approved. Your money is reserved.',
-      detail: `${offer.providerName} · ${thb(offer.price)} · ${appointment(offer.appointmentAt)}` },
+      detail: `${offer.providerName} · ${money(offer.price)} · ${appointment(offer.appointmentAt)}` },
     confirm: { title: 'Confirm bookings', button: 'Close group and sign tickets', done: 'Bookings confirmed.',
-      detail: `Confirm ${offer.queue.length} bookings at ${thb(offer.price)} each. Your wallet closes the group and signs one ticket per member.` },
+      detail: `Confirm ${offer.queue.length} bookings at ${money(offer.price)} each. Your wallet closes the group and signs one ticket per member.` },
   };
   async function submit(kind: keyof typeof text) {
     const done = await start(async report => {
@@ -95,7 +97,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
   }
   return <div className="offer-row">
     <div><b>{offer.providerName}</b><small>{!open ? 'Offer closed' : offer.chain ? `${offer.committed} of ${offer.threshold} reserved` : provider ? 'Not published yet' : 'Waiting for the lab to publish'}</small></div>
-    {showPrice && <div><strong>{thb(offer.price)}</strong></div>}
+    {showPrice && <div><strong>{money(offer.price)}</strong></div>}
     {canAct && open && <div className="actions">
       {provider && !offer.chain && <button className="button primary" onClick={() => setDialog('publish')}>Publish offer</button>}
       {!provider && offer.chain && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget && <button className="button primary" onClick={() => setDialog('approve')}>Review</button>}
@@ -104,7 +106,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
     </div>}
     {dialog && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
       {dialog === 'approve' && <ul className="terms">
-        <li>{amount} is reserved in your own balance. 1 test USDC stands for THB 1,000.</li>
+        <li>{amount} is reserved in your own balance. This is a testnet demo price, not real money.</li>
         <li>You can withdraw until {dateTime(times.uncommitBy)}. The group closes by {dateTime(times.closesAt)}.</li>
         <li>If the group fails, or you do not pay by {dateTime(times.bookBy)}, you can take the money back.</li>
         <li>The lab sends your report encrypted, so only you can open it. Your wallet address, the lab, the amount and the time are public. Test names and results are not.</li>
@@ -127,9 +129,10 @@ function CampaignCard({ campaign, data, run, busy, provider, account }: Props & 
   return <article className="panel content-panel campaign-card">
     <div className="record-heading"><h2>{service.title}</h2></div>
     <p className="campaign-meta"><span><MapPin size={14} />{campaign.region}</span><span>{campaign.interested + campaign.committed + campaign.confirmed} in the pool</span></p>
-    <CampaignFlow campaign={campaign} offers={visibleOffers} review={visibleOffers.length > 0 && <div className="flow-offers">
+    <CampaignFlow campaign={campaign} offers={visibleOffers} provider={provider} review={visibleOffers.length > 0 && <div className="flow-offers">
       {visibleOffers.map(offer => <OfferRow key={offer.id} offer={offer} campaign={campaign} provider={provider} canAct={allowed} showPrice={visibleOffers.length > 1} run={run} busy={busy} account={account} />)}
     </div>} />
+    {!provider && <MemberSteps campaign={campaign} offers={visibleOffers} />}
     {!provider && campaign.mine && campaign.mine.status !== 'Confirmed' && open && !final && <button className="button secondary" disabled={busy || working} onClick={() => void start(async () => {
       if (reserved) await unreserve(reserved);
       return run({ type: 'withdraw', campaign: campaign.id }, 'Request withdrawn.');
@@ -157,7 +160,7 @@ export function Campaigns(props: Props) {
         {item.region} · {item.window}
       </button>)}</div>}
     {campaign ? <CampaignCard key={campaign.id} campaign={campaign} {...props} /> : <div className="panel content-panel"><CampaignFlow /></div>}
-    {join && <JoinCampaign account={props.account} run={props.run} busy={props.busy} onClose={() => setJoin(false)} onJoined={selection => { setSelected(selection); setJoin(false); }} />}
+    {join && <JoinCampaign account={props.account} run={props.run} busy={props.busy} joined={campaigns.filter(item => item.mine && item.closesAt > Date.now())} onClose={() => setJoin(false)} onJoined={selection => { setSelected(selection); setJoin(false); }} />}
   </>;
 }
 
@@ -166,7 +169,7 @@ export function Catalog(props: Props) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const next = { standard: Math.round(Number(fields.get('standard')) * 100), minimum: Math.round(Number(fields.get('minimum')) * 100),
+    const next = { standard: toPrice(fields.get('standard')), minimum: toPrice(fields.get('minimum')),
       threshold: Number(fields.get('threshold')), capacity: Number(fields.get('capacity')), region: fields.get('region') as Policy['region'], windows: fields.getAll('windows') as Policy['windows'] };
     await props.run({ type: 'policy', policy: next }, 'Catalog updated.');
   }
@@ -176,7 +179,7 @@ export function Catalog(props: Props) {
     <section className="panel content-panel"><div className="rail-heading"><FlaskConical size={17} /><h2>{service.title}</h2></div>
       <form className="fields" onSubmit={save}>
         <div className="two-fields">{(['standard', 'minimum'] as const).map(field =>
-          <label key={field}>{field === 'standard' ? 'List price (THB)' : 'Minimum (THB)'}<input name={field} type="number" required min="1" max="10000" step="0.01" defaultValue={policy[field] / 100} /></label>)}</div>
+          <label key={field}>{field === 'standard' ? 'List price (USDC)' : 'Minimum (USDC)'}<input name={field} type="number" required min="0.01" max={MAX_PRICE} step="any" defaultValue={policy[field] / PRICE_UNITS} /></label>)}</div>
         <div className="two-fields"><label>Capacity<input name="capacity" type="number" required min="1" max="100" defaultValue={policy.capacity} /></label>
           <label>Group minimum<input name="threshold" type="number" required min="1" max="100" defaultValue={policy.threshold} /></label></div>
         <label>Location<select name="region" defaultValue={policy.region}>{regions.map(value => <option key={value}>{value}</option>)}</select></label>
@@ -194,7 +197,7 @@ function BookingCard({ booking, provider, run, busy, account, pass }: Props & { 
   return <article id={booking.id} className="panel content-panel network-booking">
     <div className="record-heading"><h2>{service.title}</h2><span className="badge">{booking.status}</span></div>
     <p>{booking.providerName} · {appointment(booking.appointmentAt)}</p>
-    <div className="campaign-meta"><span>{thb(booking.price)}{booking.escrow ? ` · ${usdcText(toUsdc(booking.price))}` : ''}</span><span><ShieldCheck size={14} />Both parties approved</span></div>
+    <div className="campaign-meta"><span>{money(booking.price)}</span><span><ShieldCheck size={14} />Both parties approved</span></div>
     <div className="actions">
       {!provider && booking.escrow && <button className="button secondary" onClick={() => setDialog('ticket')}><Ticket size={16} /> View pass</button>}
       {!provider && booking.escrow && !booking.issue && booking.status !== 'Completed' && <button className="inline-link" onClick={() => setDialog('issue')}>Report issue <ChevronRight size={15} /></button>}
@@ -271,8 +274,8 @@ export function ProviderHome(props: Props) {
     <SectionTitle title="Provider workspace" />
     <AgentStatus {...props} />
     <section className="panel content-panel" aria-label="Agent negotiation progress">
-      <CampaignFlow campaign={campaign} offers={campaign?.offered ?? []} />
-      <p className="muted">{interested} in the interest pool{offer ? ` · ${thb(offer.price)} quoted` : ''}</p>
+      <CampaignFlow provider campaign={campaign} offers={campaign?.offered ?? []} />
+      <p className="muted">{interested} in the interest pool{offer ? ` · ${money(offer.price)} quoted` : ''}</p>
     </section>
     <div className="two-col">
       <Link className="panel content-panel network-link" href="/provider/negotiations"><Activity size={19} /><span>Quote requests</span><b>{props.data.pending}</b><ArrowRight size={15} /></Link>

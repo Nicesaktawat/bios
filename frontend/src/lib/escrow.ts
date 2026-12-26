@@ -21,8 +21,8 @@ const DAY = 86400;
 const REVIEW_WINDOW = 3 * DAY;
 const seconds = (ms: number) => Math.floor(ms / 1000);
 
-/** Demo scale: 1 test USDC stands for THB 1,000. Prices in the store are in satang. */
-export const toUsdc = (satang: number) => BigInt(satang) * 10n;
+/** Stored prices have 5 decimals and USDC has 6. */
+export const toUsdc = (price: number) => BigInt(price) * 10n;
 export const usdcText = (amount: bigint) => `${formatUnits(amount, 6)} test USDC`;
 
 /** Unix seconds. The review window starts when the lab submits its evidence. */
@@ -259,7 +259,14 @@ export async function openReport(booking: Booking, account: string) {
 
 // --------------------------------------------------------------------- balance
 
-export const balances = (wallet: Address) => reads.balances(wallet);
+/** `wallet` is still in the member's own wallet. `available` and `reserved` were deposited into BIOS. */
+export async function balances(address: Address) {
+  const [deposited, wallet] = await Promise.all([
+    reads.balances(address),
+    client.readContract({ address: getDeployment(chainId).usdc, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
+  ]);
+  return { ...deposited, wallet };
+}
 
 export async function withdrawAll() {
   const signer = await connect();

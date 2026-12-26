@@ -5,7 +5,9 @@ import { chains, createChainClient, waitForSuccess, type Signer, type SupportedC
 const configured = Number(process.env.NEXT_PUBLIC_BIOS_CHAIN_ID || 421614);
 if (!(configured in chains)) throw new Error(`Unsupported NEXT_PUBLIC_BIOS_CHAIN_ID: ${configured}`);
 export const chainId = configured as SupportedChainId;
-export const rpcUrl = process.env.NEXT_PUBLIC_BIOS_RPC_URL || undefined;
+/** Arbitrum's own public endpoint sometimes answers 429 (too many requests), so testnet uses another public one by default. */
+const defaultRpc: Partial<Record<number, string>> = { 421614: 'https://arbitrum-sepolia-rpc.publicnode.com' };
+export const rpcUrl = process.env.NEXT_PUBLIC_BIOS_RPC_URL || defaultRpc[chainId];
 export const chain = chains[chainId];
 export const client = createChainClient(chainId, rpcUrl);
 
@@ -39,6 +41,10 @@ export async function send(signer: Signer, intent: TxIntent) {
 export function walletError(error: unknown) {
   const { shortMessage, message = 'The wallet request failed.' } = (error ?? {}) as { shortMessage?: string; message?: string };
   if (/reject|denied/i.test(message)) return 'You rejected the wallet request. Nothing was sent.';
+  // -32002: the wallet is locked, or already shows another request.
+  for (let cause = error; cause; cause = (cause as { cause?: unknown }).cause) {
+    if ((cause as { code?: unknown }).code === -32002) return 'Your wallet is busy. Open MetaMask, finish the request that is waiting there, then try again.';
+  }
   const reason = message.match(/Error: (\w+)\(/)?.[1];
   return (reason ? `The contract refused this: ${reason}` : shortMessage ?? message).split('\n')[0]!.slice(0, 200);
 }

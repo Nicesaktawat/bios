@@ -10,7 +10,7 @@ import type { Snapshot } from '@bios/backend/model';
 import { defaultPolicy, service, type ClinicListing } from '@bios/backend/network';
 import { markerUnits, vault, type Log, type Marker, type Reading } from '@/lib/health';
 import { biomeAge } from '@/lib/biome-age';
-import { formatDate, Modal, money } from './ui';
+import { budgetOf, formatDate, Modal, money, toPrice } from './ui';
 import { activeMemberCampaign, type RunNetwork } from './network';
 
 const markerList = ['Glucose', 'HbA1c', 'LDL', 'HDL'] as const satisfies readonly Marker[];
@@ -171,21 +171,9 @@ function RoutineBalance({ logs, date, demo }: { logs: Log[]; date: string; demo:
   </div>;
 }
 
-const fallbackClinics: ClinicListing[] = [
-  { id: 'demo-provider', name: 'Bios demo clinic', standard: defaultPolicy.standard, threshold: 5, region: defaultPolicy.region, windows: [...defaultPolicy.windows], interested: 0 },
-  { id: 'demo-provider-b', name: 'Northline Lab', standard: defaultPolicy.standard, threshold: 5, region: defaultPolicy.region, windows: [...defaultPolicy.windows], interested: 0 },
-];
-
 function clinicTitle(clinic: ClinicListing, index: number) {
   if (clinic.id === 'demo-provider' || clinic.name === 'Mitra Diagnostics' || /^bios demo clinic$/i.test(clinic.name) || (!clinic.name && index === 0)) return 'Bios demo clinic';
   return clinic.name;
-}
-
-function clinicCards(clinics: ClinicListing[] | undefined) {
-  const listed = clinics?.length ? clinics : fallbackClinics;
-  const titles = new Set(listed.map((clinic, index) => clinicTitle(clinic, index)));
-  if (listed.length >= 2) return listed;
-  return [...listed, ...fallbackClinics.filter(item => !listed.some(clinic => clinic.id === item.id) && !titles.has(clinicTitle(item, 1)))].slice(0, 2);
 }
 
 function ClinicDealCard({ clinic, index, campaign, busy, dealing, onDeal }: {
@@ -211,7 +199,7 @@ function ClinicDealCard({ clinic, index, campaign, busy, dealing, onDeal }: {
       <p className="suggested-service-place">{place}</p>
     </div>
     <div className="suggested-service-deal">
-      <p className="suggested-service-price"><strong>{money(price / 100)}</strong><span>{offer ? 'Group quote' : 'List price'}</span></p>
+      <p className="suggested-service-price"><strong>{money(price)}</strong><span>{offer ? 'Group quote' : 'List price'} · testnet demo</span></p>
       {selected ? <Link className="button suggested-service-cta" href="/campaigns">{negotiating ? 'Agent dealing' : 'View deal'} <ArrowRight size={16} /></Link>
         : <button type="button" className="button suggested-service-cta" disabled={busy || dealing} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
     </div>
@@ -234,10 +222,9 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
   const router = useRouter();
   const [dealing, setDealing] = useState<string>();
   const campaign = data.network.campaigns.find(item => item.closesAt > Date.now() && item.mine) ?? activeMemberCampaign(data.network.campaigns);
-  const clinics = clinicCards(data.network.clinics);
+  const { clinics } = data.network;
   const profile = useLiveQuery(() => vault(data.account.id).questionnaires.get('profile'), [data.account.id]);
-  const savedBudget = Number(profile?.budget);
-  const budget = Math.round((savedBudget > 0 && savedBudget <= 10000 ? savedBudget : 1500) * 100);
+  const budget = toPrice(budgetOf(profile?.budget));
 
   async function deal(clinic: ClinicListing) {
     if (busy || dealing) return;
@@ -246,7 +233,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
       if (!data.network.agent?.active && !await run({ type: 'connect' }, 'Agent connected.')) return;
       const joined = await run({
         type: 'join', region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0],
-        budget, consent: true, ...(data.network.clinics?.some(item => item.id === clinic.id) ? { clinic: clinic.id } : {}),
+        budget, consent: true, clinic: clinic.id,
       }, 'Your agent is negotiating a group price.');
       if (joined) router.push('/campaigns');
     } finally { setDealing(undefined); }
@@ -257,6 +244,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
     <div className="clinic-stack">
       {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} busy={busy}
         dealing={dealing === clinic.id} onDeal={() => void deal(clinic)} />)}
+      {!clinics.length && <p className="muted">No clinic has joined yet.</p>}
     </div>
   </section>;
 }

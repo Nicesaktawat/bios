@@ -88,7 +88,7 @@ function Registration({ kind, id, receipt, confirm, getToken }: Props & { confir
     } finally { setBusy(false); }
   }
   if (receipt) return <a className="inline-link" href={`https://sepolia.etherscan.io/tx/${receipt.hash}`} target="_blank" rel="noreferrer">Sepolia confirmed</a>;
-  if (!enabled) return <small className="muted">Registry not configured</small>;
+  if (!enabled) return null; // optional, and nothing the member can act on
   return <div className="registry-actions"><button className="button secondary" disabled={busy} onClick={() => void register()}>
     {busy ? 'Checking…' : pending ? 'Check transaction' : kind === 'agent' ? 'Register on-chain' : 'Record on-chain'}
   </button>{(failure || pending) && <span className="badge">{failure ?? 'Pending'}</span>}</div>;

@@ -71,8 +71,8 @@ Follow the [normal journey](TESTING.md#4-the-normal-journey) and [the dispute](T
 | "Sign in to BIOS" again after signing in | Clerk's `convex` JWT template or Convex's `CLERK_JWT_ISSUER_DOMAIN` is wrong |
 | "Couldn't find your account" | You are on the sign-in form. Click **Sign up** first |
 | "Open BIOS in a browser with a wallet such as MetaMask" | This Chrome profile has no MetaMask, or it cannot access the page |
-| "Agreement confirmed", but you have no booking | Known display issue. It appears when anyone in the campaign has a confirmed booking. Read the line under the clinic's name instead |
-| Stuck at "Dealing" | Check `OPENAI_API_KEY` in the Convex deployment |
+| "Set by fixed rules" | OpenAI did not answer. Check `OPENAI_API_KEY` in the Convex deployment |
+| Stuck at "Dealing" | The Convex backend is older than your code. Deploy the latest one |
 | "Invalid network command" | The Convex backend is older than your code. Deploy the latest one |
 
 ## Redeploying the contracts

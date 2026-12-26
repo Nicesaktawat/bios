@@ -8,7 +8,7 @@ import type { Snapshot } from '@bios/backend/model';
 import { clearPrivateData, exportPrivateData, importCsv, importSample, isCalendarDate, localAnswer, markerUnits, preferences, reading, vault, type Log, type Memory } from '@/lib/health';
 import { ageOn, biomeMarkerKeys, biomeMarkers } from '@/lib/biome-age';
 import { Trends } from './overview';
-import { formatDate, Modal, SectionTitle, useUI } from './ui';
+import { budgetOf, formatDate, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
 
 async function localAction(action: () => Promise<unknown>, success: string) {
   try {
@@ -23,7 +23,7 @@ function today() { return new Date().toISOString().slice(0, 10); }
 
 const profileFields = [
   ['goals', 'Health goals'], ['lastCheckup', 'Last checkup'], ['sleep', 'Sleep'], ['movement', 'Movement'],
-  ['nutrition', 'Nutrition'], ['constraints', 'Constraints'], ['budget', 'Budget (THB)'],
+  ['nutrition', 'Nutrition'], ['constraints', 'Constraints'], ['budget', 'Budget (USDC)'],
 ] as const;
 
 function HealthProfile({ account }: { account: string }) {
@@ -44,8 +44,8 @@ function HealthProfile({ account }: { account: string }) {
       }), 'Profile saved on this device.');
     }}>
       <div className="two-fields">{profileFields.map(([key, label]) =>
-        <label key={key}>{label}<input name={key} defaultValue={profile?.[key]} maxLength={200} {...(key === 'budget'
-          ? { type: 'number', min: 1, max: 10000, step: '0.01' } : key === 'lastCheckup' ? { type: 'date' } : {})} /></label>)}</div>
+        <label key={key}>{label}<input name={key} defaultValue={key === 'budget' && profile?.budget ? budgetOf(profile.budget) : profile?.[key]} maxLength={200} {...(key === 'budget'
+          ? { type: 'number', min: 0.01, max: MAX_PRICE, step: '0.01' } : key === 'lastCheckup' ? { type: 'date' } : {})} /></label>)}</div>
       <button className="button secondary" type="submit">Save profile</button>
     </form>}
   </details>;

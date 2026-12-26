@@ -203,12 +203,16 @@ export function PassDialog({ booking, account, when, onClose }: { booking: Booki
 export function BalancePanel() {
   const { step, start, working } = useWalletAction();
   const [wallet, setWallet] = useState<Address>();
-  const [amounts, setAmounts] = useState<{ available: bigint; reserved: bigint }>();
+  const [amounts, setAmounts] = useState<Awaited<ReturnType<typeof balances>>>();
   const load = async (address: Address) => { setAmounts(await balances(address)); setWallet(address); };
   const after = (action: () => Promise<unknown>, success: string) => void start(async () => { await action(); await load(wallet!); }, success);
   return <section className="panel network-agent" aria-label="Your balance">
     <span className="rail-icon"><Wallet size={17} /></span>
-    <div><b>Your balance</b><small>{amounts ? `${usdcText(amounts.available)} available · ${usdcText(amounts.reserved)} reserved` : 'Test money, kept separate from other members'}</small><WalletStep step={step} /></div>
+    <div><b>Your balance</b>{amounts ? <>
+      <small>In your wallet: {usdcText(amounts.wallet)}</small>
+      <small>In BIOS: {usdcText(amounts.available)} free · {usdcText(amounts.reserved)} reserved</small>
+      {amounts.available + amounts.reserved === 0n && <small>Money moves from your wallet into BIOS when you reserve a place.</small>}
+    </> : <small>Test money, kept separate from other members</small>}<WalletStep step={step} /></div>
     <div className="actions">
       <button className="button secondary" disabled={working} onClick={() => void start(async () => load((await connect()).account.address))}>{amounts ? 'Refresh' : 'Show balance'}</button>
       {amounts && amounts.reserved > 0n && <button className="button secondary" disabled={working} onClick={() => after(reclaim, 'Checked your reservations.')}>Reclaim unused</button>}

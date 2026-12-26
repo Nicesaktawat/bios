@@ -18,7 +18,7 @@ You need Node 22.13 or newer, [Bun](https://bun.sh) and [Foundry](https://getfou
 npm ci
 ```
 
-Create `backend/.env.local`. The agents need an OpenAI key to agree on a price. Without it, a campaign stays at "Dealing".
+Create `backend/.env.local`. With an OpenAI key the agents negotiate the price. Without it, fixed rules set the price and the screen says so.
 
 ```
 BIOS_DEMO_MODE=true
@@ -95,7 +95,7 @@ Remove `frontend/.env.local`, or set `NEXT_PUBLIC_BIOS_CHAIN_ID=421614`, then re
 - **Test ETH:** search for an "Arbitrum Sepolia faucet". If it asks for a mainnet balance, use the bridge steps in the [README](../README.md#deploy-to-testnet).
 - To see USDC in MetaMask, import the token `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`.
 
-1 test USDC stands for THB 1,000 in this demo.
+All prices are in USDC. They are small demo prices, because faucets give little test USDC.
 
 ## 4. The normal journey
 
@@ -103,7 +103,7 @@ Open <http://127.0.0.1:3000> in each profile. Click the name at the bottom left 
 
 | # | Who | Do this | Wallet asks for |
 |---|---|---|---|
-| 1 | Alex, then Jamie | Campaigns → **Join campaign**. Same location, availability and a budget of 1,500 | – |
+| 1 | Alex, then Jamie | Campaigns → **Join campaign**. Same location, availability and a budget of 1.50 USDC | – |
 | 2 | Lab | Quote requests. Wait for "Group price ready", then **Publish offer** | 1 transaction |
 | 3 | Alex, then Jamie | Campaigns → **Review** → **Reserve and approve** | Up to 3: allow, deposit, reserve |
 | 4 | Lab | **Review bookings** → **Close group and sign tickets** | 1 transaction, then 1 signature per member |
@@ -153,7 +153,9 @@ Always do this after restarting the local chain, because old bookings point to c
 | "Another member already used this wallet" | Two members share one account. Use a different one |
 | "This was encrypted for another browser" | Open BIOS in the profile that approved the offer |
 | "The offer on chain does not match" | The app and the database use different chains, or the local chain was restarted. Do step 6 |
-| Stuck at "Dealing" | Check `OPENAI_API_KEY`, then restart `npm run dev` |
+| "Set by fixed rules" | OpenAI did not answer. Check `OPENAI_API_KEY`, then restart `npm run dev` |
+| "No group discount yet" | No lab can go at least 5% below its list price for this group. Raise the budgets, or lower the lab's minimum in Service Catalog |
+| "Your wallet is busy" | Open MetaMask and finish the request that is waiting there |
 | "Demo mode is disabled" | Set `BIOS_DEMO_MODE=true` in `backend/.env.local` |
 | Wallet nonce or pending error, local chain | Clear activity tab data in MetaMask |
 | You rejected a popup | Click the same button again. It continues and does not pay twice |
@@ -162,7 +164,7 @@ Money reserved for a group that failed, or never paid into escrow in time, comes
 
 ## Automated tests
 
-No MetaMask needed. The browser test starts its own local chain, so stop `bun run chain:local` first. It uses the OpenAI key from step 1.
+No MetaMask needed. The browser test starts its own local chain, so stop `bun run chain:local` first. It uses the OpenAI key from step 1 if there is one.
 
 ```bash
 npm test

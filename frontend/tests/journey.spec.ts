@@ -106,10 +106,18 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await go(partner, '/campaigns');
   await go(provider, '/provider/negotiations');
   await click(provider, 'Connect to network');
+  // Prices are typed in USDC and stored as whole numbers.
+  await go(provider, '/provider/services');
+  await expect(provider.getByLabel('List price (USDC)')).toHaveValue('1.5');
+  await provider.getByLabel('Minimum (USDC)').fill('0.95');
+  await click(provider, 'Save rules');
+  await expect(provider.getByText('Catalog updated.')).toBeVisible();
+  expect((await (await provider.request.get('/api/bios/state')).json()).network.policy).toMatchObject({ standard: 150000, minimum: 95000 });
+  await go(provider, '/provider/negotiations');
   await go(member, '/overview');
   const suggestion = member.getByRole('article', { name: 'Bios demo clinic' });
   await expect(suggestion.getByText('Metabolic baseline panel')).toBeVisible();
-  await expect(suggestion.getByText('฿1,500')).toBeVisible();
+  await expect(suggestion.getByText('1.50 USDC')).toBeVisible();
   await expect(member.getByRole('article', { name: 'Northline Lab' })).toBeVisible();
   await suggestion.getByRole('button', { name: 'Deal with Bios demo clinic' }).click();
   await expect(member).toHaveURL(/\/campaigns$/);
@@ -122,12 +130,30 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   await expect(campaign(provider).getByText('Waiting for the group')).toBeVisible();
   await go(member, '/campaigns');
   await join(partner);
+  await expect(partner.getByRole('dialog')).toHaveCount(0);
+  await click(partner, 'Join campaign');
+  await expect(partner.getByText('You are already in this group.')).toBeVisible();
+  await expect(partner.getByRole('button', { name: 'Approve and join' })).toBeDisabled();
+  await partner.getByLabel('Availability').selectOption({ index: 1 });
+  await expect(partner.getByRole('button', { name: 'Approve and join' })).toBeEnabled();
+  await partner.keyboard.press('Escape');
+  await expect(partner.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(async () => (await (await partner.request.get('/api/bios/state')).json()).network.campaigns.find((item: { mine?: object }) => item.mine)?.mine.budget).toBe(150000);
   await expect(campaign(member).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(partner).getByText('Group price ready')).toBeVisible({ timeout: 45000 });
   await expect(campaign(member).getByText('Waiting for the lab to publish')).toBeVisible();
+  for (const page of [member, provider]) await expect(page.locator('body')).not.toContainText(/฿|THB/);
+  const nextStep = (page: typeof member) => page.getByRole('region', { name: 'Your next step' });
+  await expect(nextStep(member)).toContainText('to publish the price. Nothing to do yet.');
+  await expect(campaign(member).getByText(/List price 1\.50 USDC · \d+% less/)).toBeVisible();
   await click(provider, 'Publish offer');
   await dialog(provider).getByRole('button', { name: 'Publish offer' }).click();
   await expect(campaign(provider).getByText('0 of 2 reserved')).toBeVisible();
+  await expect(nextStep(member)).toContainText('Your turn: press Review');
+  const balance = member.getByRole('region', { name: 'Your balance' });
+  await click(member, 'Show balance');
+  await expect(balance).toContainText('In your wallet: 100 test USDC');
+  await expect(balance).toContainText('In BIOS: 0 test USDC free · 0 test USDC reserved');
 
   // The member deposits, refuses the reservation, then tries again. Only one deposit may happen.
   await click(member, 'Review');
@@ -137,12 +163,23 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   expect(await availableOf(accounts.member)).toBeGreaterThan(0n);
   await click(member, 'Reserve and approve');
   await expect(campaign(member).getByText('1 of 2 reserved')).toBeVisible();
+  await expect(campaign(member).getByText('Your place is reserved')).toBeVisible();
+  await expect(nextStep(member)).toContainText('Waiting for 1 more member to reserve.');
   await expect(provider.getByRole('button', { name: 'Review bookings' })).toHaveCount(0);
   await click(partner, 'Review');
   await click(partner, 'Reserve and approve');
   await click(provider, 'Review bookings');
   await click(provider, 'Close group and sign tickets');
   await expect(campaign(provider).getByText('Agreement confirmed')).toBeVisible();
+  await expect(campaign(member).getByText('Agreement confirmed')).toBeVisible();
+  await expect(nextStep(member)).toContainText('open Bookings');
+
+  // Someone who has not booked must not read that their agreement is confirmed.
+  const third = await browser.newContext({ baseURL });
+  const outsider = await third.newPage();
+  await go(outsider, '/campaigns?workspace=member-c');
+  await expect(campaign(outsider).getByRole('status')).toHaveText('Waiting for the group');
+  await third.close();
 
   const bookingOf = async (page: typeof member) => (await (await page.request.get('/api/bios/state')).json()).network.tickets[0];
   const { id, price } = await bookingOf(member);
