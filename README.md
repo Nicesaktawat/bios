@@ -27,3 +27,53 @@ bun run contracts:test:fork   # our escrow against the real Kleros testnet court
 ```
 
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.
+
+## Deploy to testnet
+
+Already deployed on Arbitrum Sepolia, with disputes in the real Kleros V2 testnet court. Addresses are in [deployments.json](packages/protocol/src/chain/deployments.json) under `421614`. You only need these steps for a fresh deployment. Use a new wallet that never holds real money.
+
+1. Create the deployer wallet. Foundry asks you to choose a password.
+
+   ```bash
+   ~/.foundry/bin/cast wallet new ~/.foundry/keystores plc-deployer
+   ```
+
+2. Get at least 0.02 ETH and 12 USDC on **Arbitrum Sepolia** for its address. [Circle's faucet](https://faucet.circle.com) gives USDC. If an ETH faucet wants a mainnet balance, get Ethereum Sepolia ETH from [Google's faucet](https://cloud.google.com/application/web3/faucet/ethereum/sepolia) and move it with Arbitrum's test bridge, which can take 20 minutes or more:
+
+   ```bash
+   ~/.foundry/bin/cast send 0xaAe29B0366299461418F5324a79Afc425BE5ae21 "depositEth()" --value 0.045ether --rpc-url https://ethereum-sepolia-rpc.publicnode.com --account plc-deployer
+   ```
+
+3. Deploy from `contracts/`, with your address in place of `DEPLOYER`. It also receives the platform fee unless you set `PLATFORM_ADDRESS`.
+
+   ```bash
+   ~/.foundry/bin/forge script script/Deploy.s.sol --rpc-url arbitrum_sepolia --account plc-deployer --sender DEPLOYER --broadcast
+   ```
+
+4. From the repo root, save the addresses and create the demo wallets. Their keys go to `.env.testnet`, which git ignores. If that file already exists, keep it and skip the second command.
+
+   ```bash
+   bun packages/protocol/src/chain/scripts/sync-deployment.ts 421614
+   ```
+
+   ```bash
+   bun run chain:testnet wallets && chmod 600 .env.testnet
+   ```
+
+5. Fund the demo wallets from `contracts/`:
+
+   ```bash
+   ~/.foundry/bin/forge script script/Fund.s.sol --rpc-url arbitrum_sepolia --account plc-deployer --sender DEPLOYER --broadcast
+   ```
+
+6. Run the bookings from the repo root, one after the other. `disputed` opens a real Kleros case, and recent rulings took about 70 minutes.
+
+   ```bash
+   bun run chain:testnet disputed
+   ```
+
+   ```bash
+   bun run chain:testnet normal
+   ```
+
+Follow live events with `CHAIN_ID=421614 bun run chain:feed`.

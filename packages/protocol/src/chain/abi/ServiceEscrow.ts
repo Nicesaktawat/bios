@@ -828,6 +828,43 @@ export const serviceEscrowAbi = [
   },
   {
     "type": "event",
+    "name": "DisputeRequest",
+    "inputs": [
+      {
+        "name": "_arbitrator",
+        "type": "address",
+        "indexed": true,
+        "internalType": "contract IArbitratorV2"
+      },
+      {
+        "name": "_arbitratorDisputeID",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "_externalDisputeID",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "_templateId",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "_templateUri",
+        "type": "string",
+        "indexed": false,
+        "internalType": "string"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "EIP712DomainChanged",
     "inputs": [],
     "anonymous": false

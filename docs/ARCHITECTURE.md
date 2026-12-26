@@ -230,7 +230,10 @@ The four scripted members use real testnet wallets and transactions. The demo mu
 - Register our own dispute template, so jurors see our question and choices.
 - `evidenceURI` is public forever. Build it from fixed fields only: agreement id, reason code, deadlines and the evidence commitment. No free text, test names or results.
 - Fee: 0.00081 test ETH. Periods: evidence 15 min, commit 45, vote 30, appeal 45, so up to 2h15m plus the time to move between periods (read from the contract on 26 Dec 2026).
-- That is too long for the stage. Open the dispute beforehand and show its real state. Whether testnet jurors vote is not confirmed.
+- That is too long for the stage. Open the dispute at least 3 hours beforehand and show its real state.
+- Testnet jurors do vote: on 26 Dec 2026 the 25 newest disputes were all ruled, and four recent court 8 cases took about 70 minutes each.
+- Public case pages: `https://v2-testnet.kleros.builders/#/cases/<disputeId>/overview`. `v2.kleros.builders` is mainnet, so do not use it.
+- The live court site needs the older five-field `DisputeRequest` event, so the escrow emits both forms. It finds the question by `_templateId` and the evidence by `_externalDisputeID`, which must equal the id passed to `submitEvidence`. Contract and fork tests do not cover the site: after a deployment, open a case and check that its question and evidence both show.
 - If no ruling arrives in time, show the live dispute as open and run the ruling on the mock, labelled **simulated**.
 
 ## 7. Known limits
