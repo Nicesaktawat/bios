@@ -1,9 +1,11 @@
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import { ConvexError, v } from 'convex/values';
 import type { Account } from '../src/lib/model';
 import { findLongivityLab, labAccountKey, longivityLabs } from '../src/lib/labs';
-import { networkCommand, networkView, pendingDeals as listDeals, recordDeal, requestIdSchema, runNetwork } from '../src/lib/network';
+import { canRunDemoDeal, normalizedEmail } from '../src/lib/demo-accounts';
+import { networkCommand, networkView, pendingDeals as listDeals, recordDeal, regions, requestIdSchema, runNetwork, windows } from '../src/lib/network';
 import { readNetwork, writeNetwork } from './networkStore';
 
 const labSessionTtl = 7 * 24 * 60 * 60 * 1000;
@@ -45,12 +47,27 @@ async function ensureLabAccount(ctx: MutationCtx, username: string, name: string
   return accountId;
 }
 
+async function currentDemoRun(ctx: QueryCtx) {
+  const row = await ctx.db.query('demoRuns').withIndex('by_key', q => q.eq('key', 'current')).unique();
+  return row ? {
+    id: row._id, startedBy: row.startedBy, startedAt: row.startedAt, status: row.status,
+    ...(row.region ? { region: row.region } : {}), ...(row.window ? { window: row.window } : {}),
+    ...(row.clinic ? { clinic: row.clinic } : {}),
+  } : null;
+}
+
+async function rememberEmail(ctx: MutationCtx, userId: Id<'users'>, email?: string) {
+  if (!email) return;
+  const user = await ctx.db.get('users', userId);
+  if (user && user.email !== email) await ctx.db.patch(userId, { email });
+}
+
 export const current = query({
   args: { labSession: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const actor = await findActor(ctx, args.labSession);
     if (!actor) return null;
-    return { account: actor, network: networkView(await readNetwork(ctx), actor, Date.now()) };
+    return { account: actor, network: networkView(await readNetwork(ctx), actor, Date.now()), demoRun: await viewerDemoRun(ctx, actor) };
   },
 });
 
@@ -88,9 +105,94 @@ export const ensureMember = mutation({
   handler: async ctx => {
     const identity = await requireIdentity(ctx);
     const key = identity.tokenIdentifier;
-    if (await findAccount(ctx, key)) return null;
+    const existing = await findAccount(ctx, key);
+    const email = normalizedEmail(identity.email);
+    if (existing) {
+      await rememberEmail(ctx, existing._id, email);
+      return null;
+    }
     const name = identity.name?.trim().slice(0, 80) || identity.givenName?.trim().slice(0, 80) || 'Member';
-    await ctx.db.insert('users', { key, name, role: 'member', opening: 0, connected: false });
+    await ctx.db.insert('users', { key, name, role: 'member', opening: 0, connected: false, ...(email ? { email } : {}) });
+    return null;
+  },
+});
+
+async function memberDemoEmail(ctx: QueryCtx, userEmail?: string) {
+  const identity = await ctx.auth.getUserIdentity();
+  return normalizedEmail(identity?.email) ?? normalizedEmail(userEmail);
+}
+
+async function requireDemoMember(ctx: MutationCtx, emailArg?: string) {
+  const identity = await requireIdentity(ctx);
+  const user = await findAccount(ctx, identity.tokenIdentifier);
+  if (!user || user.role !== 'member') throw new ConvexError('Member access required.');
+  const tokenEmail = normalizedEmail(identity.email);
+  if (tokenEmail && !canRunDemoDeal(tokenEmail)) throw new ConvexError('This account cannot start the demo deal.');
+  const email = tokenEmail ?? normalizedEmail(emailArg) ?? user.email;
+  await rememberEmail(ctx, user._id, email);
+  if (!canRunDemoDeal(email)) throw new ConvexError('This account cannot start the demo deal.');
+  return user;
+}
+
+async function viewerDemoRun(ctx: QueryCtx, actor: Account) {
+  const run = await currentDemoRun(ctx);
+  if (!run) return null;
+  if (actor.role !== 'member') return null;
+  const user = await ctx.db.get('users', actor.id as Id<'users'>);
+  const email = await memberDemoEmail(ctx, user?.email);
+  return canRunDemoDeal(email) ? run : null;
+}
+
+export const rememberDemoEmail = mutation({
+  args: { email: v.string() },
+  handler: async (ctx, args) => {
+    const identity = await requireIdentity(ctx);
+    const user = await findAccount(ctx, identity.tokenIdentifier);
+    if (!user || user.role !== 'member') return null;
+    const tokenEmail = normalizedEmail(identity.email);
+    if (tokenEmail && !canRunDemoDeal(tokenEmail)) return null;
+    const email = tokenEmail ?? normalizedEmail(args.email);
+    if (canRunDemoDeal(email)) await rememberEmail(ctx, user._id, email);
+    return null;
+  },
+});
+
+export const startDemoRun = mutation({
+  args: { email: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const user = await requireDemoMember(ctx, args.email);
+    const current = await ctx.db.query('demoRuns').withIndex('by_key', q => q.eq('key', 'current')).unique();
+    const next = { key: 'current', startedBy: user._id, startedAt: Date.now(), status: 'running' as const };
+    if (current) await ctx.db.replace(current._id, next);
+    else await ctx.db.insert('demoRuns', next);
+    return currentDemoRun(ctx);
+  },
+});
+
+export const setDemoPlan = mutation({
+  args: { region: v.string(), window: v.string(), clinic: v.string(), email: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    await requireDemoMember(ctx, args.email);
+    if (!regions.includes(args.region as typeof regions[number]) || !windows.includes(args.window as typeof windows[number])) {
+      throw new ConvexError('Choose a valid demo campaign.');
+    }
+    const current = await ctx.db.query('demoRuns').withIndex('by_key', q => q.eq('key', 'current')).unique();
+    if (!current || current.status !== 'running') throw new ConvexError('No demo deal is running.');
+    if (!current.window) await ctx.db.patch(current._id, { region: args.region, window: args.window, clinic: args.clinic });
+    return null;
+  },
+});
+
+export const finishDemoRun = mutation({
+  args: { labSession: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await findActor(ctx, args.labSession);
+    if (!actor) throw new ConvexError('Sign in to continue.');
+    if (actor.role !== 'member') throw new ConvexError('This account cannot finish the demo deal.');
+    const user = await ctx.db.get('users', actor.id as Id<'users'>);
+    if (!canRunDemoDeal(await memberDemoEmail(ctx, user?.email))) throw new ConvexError('This account cannot finish the demo deal.');
+    const current = await ctx.db.query('demoRuns').withIndex('by_key', q => q.eq('key', 'current')).unique();
+    if (current?.status === 'running') await ctx.db.patch(current._id, { status: 'done' });
     return null;
   },
 });
