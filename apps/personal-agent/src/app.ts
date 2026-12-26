@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import {
   chainReads, DISPUTE_REASONS, disputeEvidence, FEE_BPS, getDeployment, isSimulatedCourt, memberIntents, saltedCommitment,
-  type TxIntent,
+  type SupportedChainId, type TxIntent,
 } from "@plc/protocol/chain";
 import {
   AgentDelegation, delegationTypedData, digestOf, isLocalRequest, LabReport, QuoteResponse, ReadableTerms, reportTypedData,
@@ -19,7 +19,7 @@ import { createOutbound, LabError, type Lab } from "./outbound.ts";
 
 export type PersonalAgentConfig = {
   client: PublicClient;
-  chainId: number;
+  chainId: SupportedChainId;
   /** The agent's own key. It has no on-chain rights. The member's wallet key never comes here. */
   agent: LocalAccount;
   labs: Lab[];
@@ -238,7 +238,7 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
 
     const reserve = offer.input.tierPrices[0]!;
     const missing = reserve - (await reads.balances(member)).available;
-    return json(c, { intents: [...(missing > 0n ? depositIntents(missing) : []), intents.commit(offerId, reserve)] });
+    return json(c, { intents: [...(missing > 0n ? depositIntents(missing) : []), intents.commit(offerId, reserve, offer.input.uncommitBy)] });
   });
 
   /** Leaves an open group, or gets the reserved money back when the group failed or was never used. */
@@ -248,7 +248,10 @@ export function createPersonalAgent(config: PersonalAgentConfig) {
     if (commitmentId === 0n) return refuse(404, "You have no money reserved for this offer");
     const offer = await reads.offer(offerId);
     const time = BigInt(now());
-    if (offer.status === "Open" && time < offer.input.closesAt) return json(c, { intents: [intents.uncommit(commitmentId)] });
+    if (offer.status === "Open" && time < offer.input.closesAt) {
+      if (time > offer.input.uncommitBy) return refuse(409, "Too late to leave this group. Your money comes back if the group does not fill");
+      return json(c, { intents: [intents.uncommit(commitmentId)] });
+    }
     // The group never filled and nobody closed it. The member can do both steps without the lab.
     if (offer.status === "Open" && offer.count < offer.input.minCommitments) {
       return json(c, { intents: [intents.closeOffer(offerId), intents.releaseCommitment(commitmentId)] });

@@ -10,7 +10,7 @@ export type LabService = {
   evidence: string;
   cancellation: string;
   slots: { id: string; startsAt: number; capacity: number; membersOnly?: boolean }[];
-  offer: Omit<OfferInput, "serviceRef" | "closesAt" | "bookBy">;
+  offer: Omit<OfferInput, "serviceRef" | "uncommitBy" | "closesAt" | "bookBy">;
 };
 
 const DAY = 86_400;

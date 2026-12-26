@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createLab } from "@plc/lab-agent";
-import { chainReads, chains, createChainClient, getDeployment, memberIntents, mockKlerosAbi, mockUSDCAbi, type TxIntent } from "@plc/protocol/chain";
+import { chainReads, chains, createChainClient, getDeployment, LOCAL_CHAIN_ID, memberIntents, mockKlerosAbi, mockUSDCAbi, type TxIntent } from "@plc/protocol/chain";
 import { localAccounts, startLocalChain } from "@plc/protocol/chain/local";
 import { AUTH_HEADER, delegationTypedData, signAgentRequest, toJson } from "@plc/protocol/messages";
 import { createWalletClient, erc20Abi, http, parseEther, toFunctionSelector, type Account, type Address, type Hex, type PublicClient } from "viem";
@@ -10,7 +10,7 @@ import { createPersonalAgent } from "../src/app.ts";
 import type { Style } from "../src/negotiate.ts";
 
 // Everything here runs against the real contracts on a local Anvil. Only the court and USDC are mocks.
-const CHAIN = 31337;
+const CHAIN = LOCAL_CHAIN_ID;
 const d = getDeployment(CHAIN);
 const domain = { chainId: CHAIN, escrow: d.escrow };
 const intents = memberIntents(CHAIN);
@@ -51,8 +51,9 @@ async function skip(seconds: number) {
   skew += seconds;
 }
 const scripted = async (offerId: bigint, count: number) => {
+  const { uncommitBy } = (await reads.offer(offerId)).input;
   for (let i = 0; i < count; i++) {
-    await sign(await funded(1_500_000n), [intents.approveDeposit(1_500_000n), intents.deposit(1_500_000n), intents.commit(offerId, 1_500_000n)]);
+    await sign(await funded(1_500_000n), [intents.approveDeposit(1_500_000n), intents.deposit(1_500_000n), intents.commit(offerId, 1_500_000n, uncommitBy)]);
   }
 };
 const rule = async (disputeId: bigint, ruling: bigint) =>
@@ -353,7 +354,11 @@ test("a group that never fills: members get their money back without the lab", a
   await w.act("/membership", { amount: 1_500_000n });
   await w.act("/commitments", choice);
   await scripted(w.lab.offerId, 2);
-  await skip(86_401);
+  await w.act("/commitments/release", { offerId: w.lab.offerId }); // still early, so leaving is allowed
+  await w.act("/commitments", choice);
+  await skip(86_400 - 1800);
+  expect((await w.pa("POST", "/commitments/release", { offerId: w.lab.offerId })).body.error).toContain("Too late to leave");
+  await skip(1801);
   await w.act("/commitments/release", { offerId: w.lab.offerId });
   expect(await reads.balances(w.member.address)).toEqual({ available: 1_500_000n, reserved: 0n });
 }, 30_000);

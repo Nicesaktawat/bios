@@ -14,13 +14,14 @@ const command = process.argv[2];
 
 if (command === "wallets") {
   if (await keysFile.exists()) throw new Error(".env.testnet already exists. Its wallets may hold funds, so it is not replaced.");
-  const names = ["LAB_KEY", "MEMBER_1_KEY", "MEMBER_2_KEY", "MEMBER_3_KEY", "MEMBER_4_KEY", "MEMBER_5_KEY"];
+  const names = ["LAB_KEY", "MEMBER_1_KEY", "MEMBER_2_KEY", "MEMBER_3_KEY", "MEMBER_4_KEY", "MEMBER_5_KEY", "LAB_2_KEY", "LAB_3_KEY"];
   const keys = names.map(() => generatePrivateKey());
   // Bun.write ignores the mode and would leave the keys readable by other users.
   writeFileSync(new URL(".env.testnet", root), "# Throwaway testnet keys. Never send real money here.\n" + names.map((n, i) => `${n}=${keys[i]}\n`).join(""), { mode: 0o600 });
-  const [lab, ...members] = keys.map((k) => privateKeyToAccount(k).address);
-  await Bun.write(new URL("contracts/deployments/testnet-wallets.json", root), JSON.stringify({ lab, members }, null, 2) + "\n");
-  console.log("Keys saved to .env.testnet (not in git). Addresses:", { lab, members });
+  const [lab, ...rest] = keys.map((k) => privateKeyToAccount(k).address);
+  const [members, otherLabs] = [rest.slice(0, 5), rest.slice(5)];
+  await Bun.write(new URL("contracts/deployments/testnet-wallets.json", root), JSON.stringify({ lab, members, otherLabs }, null, 2) + "\n");
+  console.log("Keys saved to .env.testnet (not in git). Addresses:", { lab, members, otherLabs });
 } else if (command === "normal" || command === "disputed") {
   const env = Object.fromEntries((await keysFile.text()).split("\n").filter((l) => /^\w+=/.test(l)).map((l) => l.split("=") as [string, string]));
   const account = (name: string) => privateKeyToAccount(env[name] as Hex);

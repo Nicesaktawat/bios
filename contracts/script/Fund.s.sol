@@ -12,10 +12,14 @@ contract Fund is Script {
         IERC20 usdc = IERC20(ArbitrumSepolia.USDC);
         string memory json = vm.readFile("deployments/testnet-wallets.json");
         address lab = vm.parseJsonAddress(json, ".lab");
+        address[] memory otherLabs = vm.parseJsonAddressArray(json, ".otherLabs"); // they only publish offers
         address[] memory members = vm.parseJsonAddressArray(json, ".members");
 
         vm.startBroadcast();
         payable(lab).transfer(0.002 ether);
+        for (uint256 i; i < otherLabs.length; i++) {
+            payable(otherLabs[i]).transfer(0.0002 ether);
+        }
         for (uint256 i; i < members.length; i++) {
             // The first member spends 1.3 USDC per normal run and 1.5 per dispute, so 6 covers one dispute and
             // three normal runs. The others get their 1.5 back 15 minutes after each run.

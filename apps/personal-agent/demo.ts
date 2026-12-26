@@ -1,14 +1,28 @@
 // Members A, B and C against `bun run agents:local`. Shows the UI which calls to make, in order.
 // Restart agents:local before each run. A finished run adds results to each timeline, which changes the next plan.
-import { chainReads, chains, createChainClient, memberIntents, type TxIntent } from "@plc/protocol/chain";
-import { localAccounts } from "@plc/protocol/chain/local";
+import { chainReads, chains, createChainClient, memberIntents, waitForSuccess, type TxIntent } from "@plc/protocol/chain";
 import { AgentDelegation, toJson } from "@plc/protocol/messages";
 import { createWalletClient, http, type Account } from "viem";
+import { chainId, isLocal, members, rpcUrl } from "./wallets.ts";
 
 const LAB_DEMO = "http://127.0.0.1:4011";
-const client = createChainClient(31337);
+const client = createChainClient(chainId, rpcUrl);
+const wallets = await members();
 
-async function call(url: string, body?: unknown): Promise<any> {
+/** Public RPC nodes can be a few seconds behind the last transaction, so testnet calls get more than one try. */
+async function retry<T>(run: () => Promise<T>): Promise<T> {
+  for (let left = isLocal ? 0 : 6; ; left--) {
+    try {
+      return await run();
+    } catch (error) {
+      if (left <= 0) throw error;
+      await Bun.sleep(2000);
+    }
+  }
+}
+
+const call = (url: string, body?: unknown): Promise<any> => retry(() => callOnce(url, body));
+async function callOnce(url: string, body?: unknown): Promise<any> {
   const res = await fetch(url, body === undefined ? {} : { method: "POST", body: typeof body === "string" ? body : toJson(body) });
   const json = await res.json() as any;
   if (!res.ok) throw new Error(`${url}: ${json.error}`);
@@ -17,9 +31,12 @@ async function call(url: string, body?: unknown): Promise<any> {
 
 /** Stands in for the member's browser wallet. */
 async function send(member: Account, intent: TxIntent) {
-  const wallet = createWalletClient({ account: member, chain: chains[31337], transport: http() });
-  const hash = await wallet.sendTransaction({ to: intent.to, data: intent.data, value: BigInt(intent.value) });
-  if ((await client.waitForTransactionReceipt({ hash })).status !== "success") throw new Error(`Reverted: ${intent.summary}`);
+  const wallet = createWalletClient({ account: member, chain: chains[chainId], transport: http(rpcUrl) });
+  const tx = { to: intent.to, data: intent.data, value: BigInt(intent.value) };
+  const gas = await retry(() => client.estimateGas({ account: member, ...tx }));
+  const hash = await wallet.sendTransaction({ ...tx, gas: gas * 13n / 10n });
+  await waitForSuccess(client, hash, intent.summary);
+  if (!isLocal) console.log(`      https://sepolia.arbiscan.io/tx/${hash}`);
 }
 
 const people = [
@@ -27,7 +44,7 @@ const people = [
   { name: "B", port: 4102, style: "balanced", csv: "date,marker,value,unit\n2026-02-10,glucose_fasting,91,mg/dL\n2026-02-10,hba1c,5.3,%" },
   { name: "C", port: 4103, style: "firm", csv: "date,marker,value,unit\n2026-12-01,glucose_fasting,93,mg/dL" },
 ].map((p, i) => {
-  const member = localAccounts.members[i]!;
+  const member = wallets[i]!;
   const agent = `http://127.0.0.1:${p.port}`;
   const say = (...text: unknown[]) => console.log(`[${p.name}]`, ...text);
   const sign = async ({ intents }: { intents: TxIntent[] }) => {
@@ -40,9 +57,15 @@ const people = [
 });
 
 const offerId = BigInt((await call(`${LAB_DEMO}/demo/offers/metabolic-basic/new`, "")).offerId);
-const intents = memberIntents(31337);
-for (const member of localAccounts.members.slice(3)) {
-  for (const i of [intents.approveDeposit(1_500_000n), intents.deposit(1_500_000n), intents.commit(offerId, 1_500_000n)]) await send(member, i);
+const intents = memberIntents(chainId);
+const reads = chainReads(client, chainId);
+const { uncommitBy } = (await retry(async () => {
+  const offer = await reads.offer(offerId);
+  if (offer.status !== "Open") throw new Error("The new offer is not visible yet");
+  return offer;
+})).input;
+for (const member of wallets.slice(3)) {
+  for (const i of [intents.approveDeposit(1_500_000n), intents.deposit(1_500_000n), intents.commit(offerId, 1_500_000n, uncommitBy)]) await send(member, i);
 }
 console.log("Lab 1 already has 2 scripted members (wallets without an agent, not real users)\n");
 
@@ -53,7 +76,8 @@ for (const p of people) {
   await call(`${p.agent}/records/csv`, p.csv);
   p.say("private plan:", (await call(`${p.agent}/plan`)).actions.map((a: any) => a.reason).join("; "));
   await p.sign(await call(`${p.agent}/membership`, { amount: "1500000" }));
-  const { suggestion } = await call(`${p.agent}/offers`);
+  const { suggestion, offers, unavailableLabs } = await call(`${p.agent}/offers`);
+  if (!suggestion) throw new Error(`${p.name} got no suggestion. ${offers.length} offers, no answer from: ${unavailableLabs.join(", ") || "none"}`);
   p.say(`asked 3 labs, picked ${suggestion.labId}:`, suggestion.why);
   p.choice = { labId: suggestion.labId, serviceId: suggestion.serviceId };
   await p.sign(await call(`${p.agent}/commitments`, p.choice));
@@ -74,5 +98,5 @@ for (const p of people) {
   p.say(report.complete ? "report verified, complete" : `report is missing: ${report.missing.join(", ")}`);
   await p.sign(await call(`${url}/${report.complete ? "accept" : "dispute"}`, report.complete ? "" : { reason: "incomplete" }));
   const { status, simulatedCourt } = await call(url);
-  p.say("status:", status, status === "Disputed" && simulatedCourt ? "(simulated court)" : "", "balance:", toJson(await chainReads(client, 31337).balances(p.member.address)), "\n");
+  p.say("status:", status, status === "Disputed" && simulatedCourt ? "(simulated court)" : "", "balance:", toJson(await reads.balances(p.member.address)), "\n");
 }

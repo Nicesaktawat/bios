@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import {
-  chainReads, FEE_BPS, getDeployment, labActions, newAgreementId, newSalt, saltedCommitment, type Signer, type Terms,
+  chainReads, FEE_BPS, getDeployment, labActions, newAgreementId, newSalt, saltedCommitment, type Signer, type SupportedChainId, type Terms,
 } from "@plc/protocol/chain";
 import {
   AUTH_HEADER, BookingRequest, digestOf, isLocalRequest, QuoteRequest, reportTypedData, toJson, verifyAgentRequest,
@@ -42,7 +42,7 @@ type BookingRow = { id: string; agreement_id: Hex; member: Address; service_id: 
 export async function createLab(config: LabConfig) {
   const { client, signer, services } = config;
   const account = signer.account;
-  const chainId = signer.chain.id;
+  const chainId = signer.chain.id as SupportedChainId;
   const domain = { chainId, escrow: getDeployment(chainId).escrow };
   const reads = chainReads(client, chainId);
   const actions = labActions(client, signer);
@@ -78,7 +78,7 @@ export async function createLab(config: LabConfig) {
   };
   async function publishOffer(s: LabService) {
     const { offerId } = await send(() => actions.createOffer({
-      ...s.offer, closesAt: BigInt(now() + DAY), bookBy: BigInt(now() + 3 * DAY), serviceRef: newSalt(),
+      ...s.offer, uncommitBy: BigInt(now() + DAY - 3600), closesAt: BigInt(now() + DAY), bookBy: BigInt(now() + 3 * DAY), serviceRef: newSalt(),
     }));
     db.query("INSERT OR REPLACE INTO offers VALUES (?, ?, ?)").run(offerId.toString(), s.serviceId, now());
     return offerId;

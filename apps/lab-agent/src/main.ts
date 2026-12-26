@@ -1,6 +1,6 @@
 // One lab. Env: LAB_KEY, LAB_ID, PORT, DEMO_PORT, DB_PATH, CHAIN_ID, RPC_URL, HOST, UI_ORIGIN.
 import { chains, createChainClient, type SupportedChainId } from "@plc/protocol/chain";
-import { createWalletClient, http, type Hex } from "viem";
+import { createWalletClient, http, nonceManager, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createLab } from "./app.ts";
 import { demoLabs } from "./catalog.ts";
@@ -15,7 +15,7 @@ if (!demo) throw new Error("Unknown LAB_ID");
 const lab = await createLab({
   name: demo.name, services: demo.services, dbPath: DB_PATH, uiOrigins: [UI_ORIGIN],
   client: createChainClient(chainId, RPC_URL),
-  signer: createWalletClient({ account: privateKeyToAccount(LAB_KEY as Hex), chain: chains[chainId], transport: http(RPC_URL) }),
+  signer: createWalletClient({ account: privateKeyToAccount(LAB_KEY as Hex, { nonceManager }), chain: chains[chainId], transport: http(RPC_URL) }),
 });
 Bun.serve({ hostname: HOST, port: Number(PORT), fetch: lab.app.fetch });
 Bun.serve({ hostname: "127.0.0.1", port: Number(DEMO_PORT), fetch: lab.demo.fetch });
