@@ -28,6 +28,24 @@ bun run contracts:test:fork   # our escrow against the real Kleros testnet court
 
 Agents import everything from `@plc/protocol/chain`. After changing a contract, run `bun run contracts:abi`. Disputes on the local chain are simulated.
 
+## Booking Pass and escrow functions
+
+`packages/trust` is for the web app and the agents. It runs in the browser and talks to the chain directly, with no server of ours in between.
+
+```ts
+import { createTrust, passUrl, passQr, checkReport } from "@plc/trust";
+
+const trust = createTrust({ chainId: 421614 });
+const tx = await trust.prepareOpen(ticket);            // checks the ticket; the member signs tx in their wallet
+const qr = await passQr(passUrl("https://<web app>/pass", ticket));
+const { valid, problems } = await trust.checkPass(scannedUrl, labAddress);
+const { status, actions, dispute } = await trust.getAgreement(id);
+const { transaction } = await trust.prepareAction(id, { action: "dispute", reason: "incomplete" });
+const record = await trust.getLabRecord(labAddress);   // counts from the chain
+```
+
+The lab agent makes tickets with `newTicket` and reports with `sealReport`. The member checks a report with `checkReport`. A pass names the ordered tests, so the member should show it only to the lab. `bun run pass:preview` writes an example page. `bun run pass:demo` shows a QR code that a phone on the same Wi-Fi can scan and check.
+
 ## Deploy to testnet
 
 Already deployed on Arbitrum Sepolia, with disputes in the real Kleros V2 testnet court. Addresses are in [deployments.json](packages/protocol/src/chain/deployments.json) under `421614`. You only need these steps for a fresh deployment. Use a new wallet that never holds real money.
