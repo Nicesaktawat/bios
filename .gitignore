@@ -8,3 +8,9 @@ dist/
 # local member health data
 data/
 *.sqlite*
+# foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/deployments/
+.env.testnet

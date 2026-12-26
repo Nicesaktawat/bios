@@ -2,7 +2,7 @@
 
 Implements the Lab journey in [SPEC.md](SPEC.md) section 11. Who builds what: [BACKEND_SPLIT.md](BACKEND_SPLIT.md).
 
-**Status:** proposed. Nothing here is built yet.
+**Status:** contracts, chain client and `chain-feed` are built and tested on a local chain. The agents are still proposed.
 
 ## 1. Components
 
@@ -69,6 +69,7 @@ struct OfferInput {
     uint256[] tierPrices;     // [1_500000, 1_300000, 1_100000], never increasing
     uint32 minCommitments;    // offer fails below this
     uint32 capacity;
+    uint64 uncommitBy;        // commitments are final after this
     uint64 closesAt;
     uint64 bookBy;            // unused commitments can be released after this
     bytes32 serviceRef;       // opaque random id, not a readable test name
@@ -78,7 +79,7 @@ function deposit(uint256 amount) external;
 function withdraw(uint256 amount) external;                 // available balance only
 function createOffer(OfferInput calldata) external returns (uint256 offerId);
 function commit(uint256 offerId) external returns (uint256 commitmentId);
-function uncommit(uint256 commitmentId) external;           // only while the offer is open
+function uncommit(uint256 commitmentId) external;           // up to uncommitBy
 function closeOffer(uint256 offerId) external;              // see rules
 function releaseCommitment(uint256 commitmentId) external;  // offer failed, or bookBy passed
 
@@ -105,7 +106,7 @@ struct Terms {
     uint64 quoteExpiry;
     uint64 cancelBy;
     uint64 deliverBy;
-    uint32 reviewWindow;      // seconds
+    uint32 reviewWindow;      // seconds, 1 hour to 30 days
     bytes32 termsCommitment;  // salted commitment to the readable terms
 }
 
@@ -117,6 +118,8 @@ function accept(bytes32 id) external;                                        // 
 function finalize(bytes32 id) external;                                      // anyone, after the window
 function refundExpired(bytes32 id) external;                                 // anyone, after deliverBy
 function dispute(bytes32 id, string calldata evidenceURI) external payable;  // member, inside the window
+function proposeSettlement(bytes32 id, uint256 toMember) external;           // either side
+function acceptSettlement(bytes32 id, uint256 toMember) external;            // the other side
 function rule(uint256 disputeId, uint256 ruling) external;                   // arbitrator only
 ```
 
@@ -131,10 +134,30 @@ function rule(uint256 disputeId, uint256 ruling) external;                   // 
 | EvidenceSubmitted | Settled | `accept`, or `finalize` after the review window |
 | EvidenceSubmitted | Disputed | `dispute` inside the review window |
 | Disputed | Refunded, Settled or SplitSettlement | `rule`: 1 refund, 2 pay the lab, 3 split 50/50. Ruling 0 (jurors refused) also splits |
+| InProgress, EvidenceSubmitted, Disputed | Refunded, Settled or SplitSettlement | `acceptSettlement`: both sides agree on the split |
 
 The spec's diagram has no exit when a lab starts work and then disappears. `refundExpired` adds one, so funds cannot get stuck.
 
 Refunds go to the member's treasury balance, where they can be withdrawn. The platform fee applies only to the part paid to the lab.
+
+### Settled while building
+
+| Topic | Rule |
+|---|---|
+| Linking the contracts | The deployer calls `treasury.setEscrow` once. It can never change. |
+| Platform fee | `open` rejects terms unless `feeBps` is exactly 500, so a lab cannot sign a lower fee. |
+| `open` | Also checks that the commitment is the caller's own, unused, for this lab's successfully closed offer, before `bookBy`, and priced at or below the group price. |
+| Review window | `open` rejects a window under 1 hour or over 30 days, so the member always has time to dispute. |
+| Withdrawing a commitment | Each offer publishes `uncommitBy`, at most `closesAt`. After it, commitments are final, so nobody can leave at the last minute and raise the group price. |
+| Agreed settlement | Either side proposes an amount for the member; the other accepts that exact amount. It also works while a dispute is open, so funds are not stuck if no ruling comes. A later ruling then moves nothing. Proposing does not extend the review window. |
+| `Terms` in TypeScript | The type and signing helpers live in `packages/protocol/src/chain/terms.ts` and `lab.ts`. `messages/` should import them, not redefine them. |
+| Refunds | The escrow approves the exact amount and `credit` pulls it, so a balance never rises without money behind it. |
+| Kleros fee | `dispute` needs exactly `disputeFee()`. Kleros keeps any excess. |
+| Dispute evidence | `dispute` forwards the text to the Kleros evidence module. The contract cannot check it, so always build it with `disputeEvidence` from `@plc/protocol/chain`. |
+| Simulated rulings | Only on the local chain, where `TxIntent.summary` and every feed event (`simulatedCourt`) say so. The deployed escrow's court cannot be swapped for a mock. |
+| Disputed demo booking | Uses its own second offer, because a wallet gets one commitment per offer. |
+
+The signed `Terms` format is fixed by `IServiceEscrow.sol`, with a test vector in `packages/protocol/src/chain/fixtures/terms-vector.json`. `TxIntent.value` is wei as a decimal string.
 
 ## 4. Agent APIs
 
@@ -203,7 +226,7 @@ The four scripted members use real testnet wallets and transactions. The demo mu
 
 ## 6. Kleros
 
-- Arbitrum Sepolia, KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`, court 8, 3 jurors.
+- Arbitrum Sepolia, KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`, court 8 ("Agentic Commerce Court", small commercial disputes with AI-agent jurors), 3 jurors.
 - Register our own dispute template, so jurors see our question and choices.
 - `evidenceURI` is public forever. Build it from fixed fields only: agreement id, reason code, deadlines and the evidence commitment. No free text, test names or results.
 - Fee: 0.00081 test ETH. Periods: evidence 15 min, commit 45, vote 30, appeal 45, so up to 2h15m plus the time to move between periods (read from the contract on 26 Dec 2026).
@@ -215,5 +238,7 @@ The four scripted members use real testnet wallets and transactions. The demo mu
 - Wallet, provider address, amounts and timing are public. We hide the test name and results, not the fact that a wallet paid a lab.
 - One person with several wallets can inflate a group count. Reserved funds make this costly, not impossible.
 - Members can commit and then not book. The lab still honors the closed price for the others.
+- A member who commits after `uncommitBy` cannot withdraw. Unused money comes back if the offer fails or after `bookBy`.
+- `chain-feed` stays about 5 seconds behind on testnet and does not retract events after a longer reorg.
 - The member pays the arbitration fee upfront and does not get it back in the MVP, even after winning.
 - A salted commitment proves which report was delivered. It does not prove that the lab work was done well.

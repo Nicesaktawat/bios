@@ -1,0 +1,25 @@
+{
+  "note": "Numbers in terms are decimal strings. providerKey is Anvil's public test key #1.",
+  "domain": {
+    "name": "ServiceEscrow",
+    "version": "1",
+    "chainId": 31337,
+    "verifyingContract": "0xE5c0e5C0e5C0e5C0E5c0E5c0E5C0E5C0E5C0E5C0"
+  },
+  "terms": {
+    "agreementId": "0x00000000000000000000000000000000000000000000000000000000000000a1",
+    "member": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    "provider": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "commitmentId": "1",
+    "price": "1300000",
+    "feeBps": 500,
+    "quoteExpiry": "1900000000",
+    "cancelBy": "1900003600",
+    "deliverBy": "1900007200",
+    "reviewWindow": 3600,
+    "termsCommitment": "0x00000000000000000000000000000000000000000000000000000000000000c0"
+  },
+  "providerKey": "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+  "digest": "0x83677e3ec04a4bea52d2cfcd916aaf5bacf5a91796726e129b68aadd52d6fbc7",
+  "signature": "0xb8609e10d969adfc5565f71ddfea5fe0a9e00ca24c4c1a0f3ac5c5bb7ef50ea44b54d435f515c046bfe57460360908fd4b7433f81970d41024ce456bc8afa6901c"
+}
