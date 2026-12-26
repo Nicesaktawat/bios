@@ -223,6 +223,8 @@ test('two members book, pay through escrow, and one disputes an incomplete repor
   const fee = amount * 500n / 10000n;
   expect(await usdcOf(accounts.lab)).toBe(start.lab + amount - fee);
   expect(await usdcOf(contracts.platform)).toBe(start.platform + fee);
+  await go(member, '/agent');
+  await expect(member.getByRole('article', { name: 'Request progress' })).toContainText('received the payment', { timeout: 15000 });
   await go(member, '/health');
   await expect(member.getByText('Synthetic fulfillment report')).toBeVisible();
   await go(partner, '/ticket/' + id);
@@ -332,7 +334,7 @@ test('agents publish, reserve, sign and pay without another wallet prompt', asyn
   });
   await click(member, 'Approve, handle it for me');
   await expect.poll(() => holding, { timeout: 60000 }).toBe(true);
-  await expect(partner.getByText('Your agent reserves your place.')).toBeVisible();
+  await expect(partner.getByText('Your agent does this step.')).toBeVisible();
   await expect(partner.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   await click(partner, 'Pause');
   await click(partner, 'Review');

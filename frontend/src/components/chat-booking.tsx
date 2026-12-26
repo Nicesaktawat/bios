@@ -78,7 +78,8 @@ function BookingLine({ booking, account }: { booking: Booking; account: string }
 export function DealProgress({ data, account }: { data: NetworkView; account: string }) {
   const { now, issue } = useAgentStatus();
   const bookingOf = (campaign: Campaign) => data.tickets.find(item => item.campaign === campaign.id);
-  const campaign = data.campaigns.find(item => item.mine && (item.mine.status === 'Confirmed' ? bookingOf(item)?.status !== 'Completed' : item.closesAt > Date.now()));
+  const campaign = data.campaigns.find(item => item.mine && (item.mine.status === 'Confirmed' ? bookingOf(item)?.status !== 'Completed' : item.closesAt > Date.now()))
+    ?? data.campaigns.find(item => item.mine?.status === 'Confirmed' && item.closesAt > Date.now()); // otherwise the last finished one, so the chat shows how it ended
   if (!campaign?.mine) return null;
   const { mine } = campaign;
   const booking = bookingOf(campaign);

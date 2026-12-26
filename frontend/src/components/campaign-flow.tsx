@@ -75,7 +75,7 @@ export function MemberSteps({ campaign, offers, autopilot = false }: { campaign:
       : campaign.interested >= 2 ? 'Waiting for a lab that can offer a group price. Nothing to do yet.' : 'Waiting for more members. Nothing to do yet.']
     : !offer.chain ? [1, `Waiting for ${offer.providerName} to publish the price. Nothing to do yet.`]
     : offer.price > mine.budget ? [2, 'This price is above your budget. Cancel and join again to change it.']
-    : autopilot ? [2, 'Your agent reserves your place. Pause it to do this yourself.']
+    : autopilot ? [2, 'Your agent does this step. See its status above, or pause it to reserve yourself.']
     : [2, 'Your turn: press Review to reserve your place.'];
   return <section className="member-steps" aria-label="Your next step">
     <p><b>{next}</b></p>

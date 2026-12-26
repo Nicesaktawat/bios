@@ -145,7 +145,7 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass, onSta
     {report && <p role="status">{report.missing.length
       ? `${report.delivered} of ${report.ordered} tests delivered. Missing: ${report.missing.join(', ')}.`
       : `All ${report.ordered} tests delivered.`}</p>}
-    {doubt && !settled && <p role="alert">{doubt} Paying releases the full price to the lab, and you cannot open a dispute afterwards. To object, report an issue instead.</p>}
+    {doubt && can('accept') && !unresolved && <p role="alert">{doubt} Paying releases the full price to the lab, and you cannot open a dispute afterwards. To object, report an issue instead.</p>}
     {dialog === 'deliver' && <DeliverDialog booking={booking} account={account} run={run} onClose={() => { setDialog(undefined); void refresh(); }} />}
     {dialog === 'dispute' && <DisputeDialog booking={booking} account={account} deadline={agreement!.reviewEndsAt} courtName={courtName} onClose={() => { setDialog(undefined); void refresh(); }} />}
   </div>;

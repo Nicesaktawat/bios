@@ -81,6 +81,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
   const autopilot = Boolean(useAgentWallet(account)?.on);
   const open = offer.deadline > Date.now();
   const canReserve = !provider && !autopilot && Boolean(offer.chain) && campaign.mine?.status === 'Interested' && offer.price <= campaign.mine.budget;
+  if (dialog === 'approve' && !canReserve && !working) setDialog(undefined); // the agent has the place now
   const amount = usdcText(toUsdc(offer.price));
   const times = deadlines(offer);
   const text = {
@@ -111,7 +112,7 @@ function OfferRow({ offer, campaign, provider, canAct, showPrice, run, busy, acc
       {provider && offer.committed > 0 && offer.committed + offer.confirmed >= offer.threshold &&
         <button className="button primary" onClick={() => setDialog('confirm')}>Review bookings</button>}
     </div>}
-    {dialog && (dialog !== 'approve' || canReserve || working) && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
+    {dialog && <Modal title={text[dialog].title} description={text[dialog].detail} onClose={() => { if (!working) setDialog(undefined); }}>
       {dialog === 'approve' && <ul className="terms">
         <li>{amount} moves from your wallet into a smart contract and is held for your booking. This is a testnet demo price, not real money.</li>
         <li>You can withdraw until {dateTime(times.uncommitBy)}. The group closes by {dateTime(times.closesAt)}.</li>

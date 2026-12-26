@@ -12,9 +12,10 @@ type Offer = NetworkView['campaigns'][number]['offered'][number];
 type Slot = Pick<NetworkView['campaigns'][number], 'region' | 'window'>;
 /**
  * `limit` is the most the agent may pay for one booking, in stored price units. `owner` gets the money back.
+ * `empty` means that everything went back, so another wallet may fill the agent next time.
  * `approved` holds what the member approved in the chat for one place and time. It replaces `limit` for that request only.
  */
-export type AgentWallet = { id: number; key: Hex; address: Address; owner: Address; limit: number; on: boolean; approved?: Record<string, { limit: number; until: number }> };
+export type AgentWallet = { id: number; key: Hex; address: Address; owner: Address; limit: number; on: boolean; empty?: boolean; approved?: Record<string, { limit: number; until: number }> };
 type Caps = Pick<AgentWallet, 'limit' | 'approved'>;
 const slotKey = ({ region, window }: Slot) => `${region}/${window}`;
 const capFor = (wallet: Caps, slot: Slot, now: number) => {
@@ -140,9 +141,9 @@ const transfer = (to: Address, amount: bigint) => encodeFunctionData({ abi: erc2
 export async function fundAgent(account: string, provider: boolean, usdc: bigint, limit: number, step: (text: string) => void) {
   const store = agentStore(account);
   const earlier = await store.get(chainId);
-  const signer = await connect(earlier?.owner); // money must go back to the wallet it came from
+  const signer = await connect(earlier?.empty ? undefined : earlier?.owner); // money must go back to the wallet it came from
   const key = earlier?.key ?? generatePrivateKey();
-  const wallet: AgentWallet = { ...earlier, id: chainId, key, address: privateKeyToAccount(key).address, owner: signer.account.address, limit, on: false };
+  const wallet: AgentWallet = { ...earlier, id: chainId, key, address: privateKeyToAccount(key).address, owner: signer.account.address, limit, on: false, empty: false };
   const [has, needs, held] = await Promise.all([client.getBalance({ address: wallet.address }), ethNeeded(provider), balances(signer.account.address)]);
   if (held.wallet < usdc) throw new Error('Your wallet does not have that much test USDC.');
   await store.put(wallet); // saved before any money moves, so the money can always come back
@@ -175,10 +176,13 @@ export async function emptyAgent(account: string, bookings: Booking[]) {
   const { wallet: usdc } = await balances(wallet.address);
   if (usdc) await waitForSuccess(client, await signer.sendTransaction({ to: getDeployment(chainId).usdc, data: transfer(wallet.owner, usdc) }), 'Return test USDC');
   const own = bookings.filter(item => item.escrow?.wallet.toLowerCase() === wallet.address.toLowerCase());
-  const open = (await Promise.all(own.map(agreementOf))).some(item => item && ['Funded', 'InProgress', 'EvidenceSubmitted'].includes(item.status));
+  // `null` is signed but not paid yet. A refund after a dispute also comes back to the agent, which then needs fees.
+  const open = (await balances(wallet.address)).reserved > 0n
+    || (await Promise.all(own.map(agreementOf))).some(item => !item || ['Funded', 'InProgress', 'EvidenceSubmitted', 'Disputed'].includes(item.status));
   if (open) return 'The money is back in your wallet. A little test ETH stays with your agent, so it can still cancel or open a dispute for your booking.';
   const [eth, gas, price] = await Promise.all([client.getBalance({ address: wallet.address }), client.estimateGas({ account: wallet.address, to: wallet.owner, value: 1n }), client.getGasPrice()]);
   const keep = gas * price * 3n;
   if (eth > keep) await waitForSuccess(client, await signer.sendTransaction({ to: wallet.owner, value: eth - keep }), 'Return test ETH');
+  await store.update(chainId, { empty: true });
   return 'The money is back in your wallet.';
 }
