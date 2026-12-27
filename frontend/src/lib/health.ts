@@ -106,6 +106,7 @@ export async function importCsv(db: HealthStore, file: File) {
     return result;
   });
   const date = readings.map(item => item.date).sort().at(-1)!;
+  if (Date.parse(date) > Date.now() + 86_400_000) throw new Error('A reading cannot have a future date.'); // one day covers time zones
   await saveReport(db, { id, name: file.name, date, source: 'CSV' }, readings);
 }
 

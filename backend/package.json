@@ -9,6 +9,7 @@
     "./network": "./src/lib/network.ts",
     "./registry-model": "./src/lib/registry-model.ts",
     "./labs": "./src/lib/labs.ts",
+    "./agent-plan": "./src/lib/agent.ts",
     "./demo-accounts": "./src/lib/demo-accounts.ts"
   },
   "scripts": {

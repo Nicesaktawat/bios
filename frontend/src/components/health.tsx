@@ -8,8 +8,11 @@ import type { Snapshot } from '@bios/backend/model';
 import { clearPrivateData, exportPrivateData, importCsv, importSample, isCalendarDate, localAnswer, markerUnits, preferences, reading, vault, type Log, type Memory } from '@/lib/health';
 import { seedVault } from '@/lib/seed-vault';
 import { ageOn, biomeMarkerKeys, biomeMarkers } from '@/lib/biome-age';
+import type { BookingPlan } from '@bios/backend/agent-plan';
+import { DealProgress, PlanCard } from './chat-booking';
+import type { RunNetwork } from './network';
 import { Trends } from './overview';
-import { budgetOf, formatDate, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
+import { budgetOf, formatDate, listPrice, MAX_PRICE, Modal, SectionTitle, useUI } from './ui';
 
 async function localAction(action: () => Promise<unknown>, success: string) {
   try {
@@ -212,7 +215,7 @@ export function Health({ account, data }: { account: string; data?: Snapshot }) 
   </div>;
 }
 
-export function PersonalAgent({ account, data, getToken }: { account: string; data: Snapshot; getToken?: () => Promise<string | null> }) {
+export function PersonalAgent({ account, data, run, getToken }: { account: string; data: Snapshot; run: RunNetwork; getToken?: () => Promise<string | null> }) {
   const db = vault(account);
   const memories = useLiveQuery(() => db.personalAgentMemory.orderBy('at').toArray(), [db]);
   const readings = useLiveQuery(() => db.biomarkers.toArray(), [db], []);
@@ -221,6 +224,7 @@ export function PersonalAgent({ account, data, getToken }: { account: string; da
   const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<'loading' | 'live' | 'local' | 'unavailable'>('loading');
   const [share, setShare] = useState(false);
+  const [plan, setPlan] = useState<BookingPlan>();
   const [sending, setSending] = useState(false);
   const { marker, points } = preferences(draft, readings);
   const delta = points.length > 1 ? points.at(-1)!.value - points[0].value : null;
@@ -244,7 +248,7 @@ export function PersonalAgent({ account, data, getToken }: { account: string; da
 
   useEffect(() => {
     if (history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [memories, sending]);
+  }, [memories, sending, plan, data.network]);
 
   async function chat(message: string, source: 'local' | 'live' | 'summary') {
     const clean = message.trim();
@@ -263,6 +267,7 @@ export function PersonalAgent({ account, data, getToken }: { account: string; da
         const result = await response.json();
         if (!response.ok || !result.answer) throw new Error(result.error || 'OpenAI is unavailable.');
         answer = result.answer;
+        setPlan(result.plan);
       }
       const at = Date.now();
       const exchange: Memory[] = [
@@ -295,7 +300,9 @@ export function PersonalAgent({ account, data, getToken }: { account: string; da
         <div className="chat-history" aria-live="polite" ref={history}>
           {memories?.length === 0 && <article className="message agent-message"><p>What would you like help with?</p></article>}
           {memories?.map(item => <article key={item.id} className={`message ${item.role}-message`}>
-            <b>{item.role === 'user' ? 'You' : item.source === 'openai' ? 'OpenAI' : 'Personal Agent'}</b><p>{item.message}</p></article>)}
+            <b>{item.role === 'user' ? 'You' : 'Personal Agent'}</b><p>{item.message}</p></article>)}
+          <DealProgress data={data.network} account={account} />
+          {plan && <PlanCard key={JSON.stringify(plan)} plan={plan} data={data.network} account={account} run={run} onClose={() => setPlan(undefined)} />}
           {sending && <p className="muted" role="status">Thinking…</p>}
         </div>
         <div className="chat-input">
@@ -303,7 +310,7 @@ export function PersonalAgent({ account, data, getToken }: { account: string; da
             event.preventDefault();
             if (mode === 'live' || mode === 'local') void chat(draft, mode);
           }}>
-            <input aria-label="Message Personal Agent" value={draft} onChange={event => setDraft(event.target.value)} maxLength={600} placeholder="Message BIOS…" disabled={sending} />
+            <input aria-label="Message Personal Agent" value={draft} onChange={event => setDraft(event.target.value)} maxLength={600} placeholder={`Try: book a checkup in Chiang Mai, up to ${listPrice(data.network.clinics)} USDC`} disabled={sending} />
             <button className="button primary" type="submit" disabled={sending || !draft.trim() || mode === 'loading' || mode === 'unavailable'} aria-label="Send message"><Send size={17} /></button>
           </form>
           {mode === 'live' && <div className="chat-sharing">
