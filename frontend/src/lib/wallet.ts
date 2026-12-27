@@ -1,5 +1,6 @@
-// The only place that talks to the browser wallet. BIOS never sees a private key.
-import { createWalletClient, custom, isAddressEqual, type Address, type EIP1193Provider } from 'viem';
+// The only place that talks to the browser wallet. BIOS never sees the key of that wallet.
+import { createWalletClient, custom, http, isAddressEqual, numberToHex, type Address, type EIP1193Provider, type Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import { chains, createChainClient, waitForSuccess, type Signer, type SupportedChainId, type TxIntent } from '@plc/protocol/chain';
 
 const configured = Number(process.env.NEXT_PUBLIC_BIOS_CHAIN_ID || 421614);
@@ -13,8 +14,27 @@ export const client = createChainClient(chainId, rpcUrl);
 
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
 
+/** MetaMask caps the fee so tightly that a small rise of the base fee blocks the transaction. The chain still charges only the real fee. */
+export function withFeeRoom(ethereum: Pick<EIP1193Provider, 'request'>, baseFee: () => Promise<bigint>) {
+  return { async request({ method, params }: { method: string; params?: unknown }) {
+    const [tx, ...rest] = (Array.isArray(params) ? params : []) as Record<string, unknown>[];
+    if (method === 'eth_sendTransaction' && tx && !tx.gasPrice && !tx.maxFeePerGas) {
+      const tip = 10_000_000n;
+      params = [{ ...tx, maxFeePerGas: numberToHex(await baseFee() * 5n + tip), maxPriorityFeePerGas: numberToHex(tip) }, ...rest];
+    }
+    return ethereum.request({ method, params } as never);
+  } };
+}
+
+let agentSigner: Signer | undefined;
+/** The agent's own small wallet. It is only used when a call names its address. */
+export function setAgentKey(key: Hex | undefined) {
+  agentSigner = key && createWalletClient({ account: privateKeyToAccount(key), chain, transport: http(rpcUrl) });
+}
+
 /** `expected` is the wallet this offer or booking already belongs to. */
 export async function connect(expected?: string): Promise<Signer> {
+  if (expected && agentSigner && isAddressEqual(agentSigner.account.address, expected as Address)) return agentSigner;
   const ethereum = (window as Window & { ethereum?: EIP1193Provider }).ethereum;
   if (!ethereum) throw new Error('Open BIOS in a browser with a wallet such as MetaMask.');
   const wallet = createWalletClient({ chain, transport: custom(ethereum) });
@@ -29,7 +49,8 @@ export async function connect(expected?: string): Promise<Signer> {
       await wallet.switchChain({ id: chainId });
     }
   }
-  return createWalletClient({ account: address, chain, transport: custom(ethereum) });
+  const transport = custom(withFeeRoom(ethereum, async () => (await client.getBlock()).baseFeePerGas ?? 0n));
+  return createWalletClient({ account: address, chain, transport });
 }
 
 export async function send(signer: Signer, intent: TxIntent) {
@@ -40,7 +61,7 @@ export async function send(signer: Signer, intent: TxIntent) {
 /** Short text for a failed wallet or contract call. */
 export function walletError(error: unknown) {
   const { shortMessage, message = 'The wallet request failed.' } = (error ?? {}) as { shortMessage?: string; message?: string };
-  if (/reject|denied/i.test(message)) return 'You rejected the wallet request. Nothing was sent.';
+  if (/reject|denied/i.test(message)) return 'You rejected the wallet request. This step was not sent.';
   // -32002: the wallet is locked, or already shows another request.
   for (let cause = error; cause; cause = (cause as { cause?: unknown }).cause) {
     if ((cause as { code?: unknown }).code === -32002) return 'Your wallet is busy. Open MetaMask, finish the request that is waiting there, then try again.';

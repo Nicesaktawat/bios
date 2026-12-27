@@ -2,6 +2,8 @@
 .campaign-picker button[aria-pressed="true"] { border-color: var(--green); color: var(--accent-light); background: #243c32; }
 .deal-stage { display: grid; justify-items: center; gap: 14px; padding: 22px 8px 10px; text-align: center; }
 .deal-orb {
+  display: grid;
+  place-items: center;
   width: min(168px, 48vw);
   aspect-ratio: 1;
   border-radius: 50%;
@@ -12,12 +14,27 @@
     radial-gradient(circle at 50% 52%, #ead6d0 0%, #c3b0b6 54%, #7d7380 100%);
   box-shadow: 0 0 48px #e8c4b833, 0 18px 50px #0005, inset -18px -22px 40px #3a303855, inset 16px 14px 28px #fff5;
 }
+.deal-trail {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0 16px;
+  list-style: none;
+  color: rgb(42 34 38 / .42);
+  font-size: 10px;
+  font-weight: 560;
+  line-height: 1.3;
+  letter-spacing: .01em;
+  text-align: center;
+}
+.deal-trail span { opacity: .78; }
 .deal-orb.is-dealing {
   animation: deal-orb-breathe 2.2s ease-in-out infinite;
   box-shadow: 0 0 72px #f0c8bc66, 0 22px 60px #0005, inset -18px -22px 40px #3a303855, inset 16px 14px 28px #fff6;
 }
 .deal-orb.is-ready { filter: saturate(1.12) brightness(1.04); }
 .deal-status { color: var(--accent-light); font-size: 13px; font-weight: 680; letter-spacing: .04em; }
+.deal-cancel { min-width: 108px; }
 .deal-price { font: 760 34px/1 var(--display); letter-spacing: -.05em; }
 .flow-offers { display: grid; gap: 8px; width: min(100%, 360px); }
 .flow-offers .offer-row:not(:has(strong)) { grid-template-columns: minmax(0, 1fr) auto; }

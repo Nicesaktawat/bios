@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import schema from '../convex/schema';
-import { current, ensureMember, submitNetwork } from '../convex/client';
+import { current, ensureMember, loginLab, submitNetwork } from '../convex/client';
 import { negotiateDeal } from '../src/lib/deal';
 import { emptyNetwork, highestGroupPrice, networkCommand, networkView, pendingDeals, recordDeal, runNetwork, settleRuleDeals, type NetworkCommand } from '../src/lib/network';
 import { registryPayload } from '../src/lib/registry';
@@ -27,13 +27,50 @@ function group(minimum: number) {
   const invoke = (actor: Account, command: NetworkCommand) => runNetwork(state, actor, command, crypto.randomUUID(), now);
   const [a, b, lab] = profiles;
   for (const actor of [a, b, lab]) invoke(actor, { type: 'connect' });
-  invoke(lab, { type: 'policy', policy: { ...policy, minimum, windows: [...policy.windows] } });
+  invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows] } });
+  state.policies.find(item => item.id === lab.id)!.minimum = minimum; // rules saved before the form refused a high minimum
   invoke(a, join);
   invoke(b, join);
   return { state, now, invoke, a, b, lab };
 }
 
 describe('Group price', () => {
+  test('needs enough members who can really join that clinic', () => {
+    const { state, now, a, lab } = group(90000);
+    state.demands.find(item => item.owner === a.id)!.clinic = 'other-clinic';
+    settleRuleDeals(state, now);
+    expect(state.offers).toEqual([]);
+    state.demands.find(item => item.owner === a.id)!.clinic = lab.id;
+    settleRuleDeals(state, now);
+    expect(state.offers).toHaveLength(1);
+  });
+
+  test('stays valid once members reserved a place', () => {
+    const { state, now, invoke, a, lab } = group(90000);
+    settleRuleDeals(state, now);
+    const [offer] = state.offers;
+    invoke(lab, { type: 'publish', offer: offer.id, chainOffer: '1', wallet: `0x${'f'.repeat(40)}`, consent: true });
+    const save = (change: object) => () => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], ...change } });
+    invoke(a, { type: 'approve', offer: offer.id, consent: true, wallet: `0x${'1'.repeat(40)}`, commitment: '1', publicKey: 'B'.repeat(87) });
+    expect(save({ minimum: offer.price + 1 })).toThrow('Members already reserved a place');
+    expect(save({ windows: ['Weekend mornings'] })).toThrow('Members already reserved a place');
+    expect(save({ minimum: offer.price })).not.toThrow();
+  });
+
+  test('of another clinic is hidden from a member who chose one, and refused', () => {
+    const { state, now, invoke, a, b, lab } = group(90000);
+    settleRuleDeals(state, now);
+    const [offer] = state.offers;
+    invoke(lab, { type: 'publish', offer: offer.id, chainOffer: '1', wallet: `0x${'f'.repeat(40)}`, consent: true });
+    state.demands.find(item => item.owner === a.id)!.clinic = 'other-clinic';
+    expect(networkView(state, a, now).campaigns[0].offered).toEqual([]);
+    expect(networkView(state, a, now).campaigns[0].timeline.filter(item => item.price !== undefined)).toEqual([]);
+    expect(networkView(state, b, now).campaigns[0].offered).toHaveLength(1);
+    const approve = (n: string) => ({ type: 'approve', offer: offer.id, consent: true, wallet: `0x${n.repeat(40)}`, commitment: n, publicKey: 'B'.repeat(87) }) as const;
+    expect(() => invoke(a, approve('1'))).toThrow('You chose another clinic.');
+    expect(() => invoke(b, approve('2'))).not.toThrow();
+  });
+
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
   const reply = (priceBaht: number) => Response.json({ choices: [{ message: { content: JSON.stringify({ priceBaht }) } }] });
 
@@ -46,6 +83,28 @@ describe('Group price', () => {
       expect(state.offers[0]).toMatchObject({ price, standard: 150000 });
       expect(state.offers[0].rules).toBeUndefined();
     }
+  });
+
+  test('comes from a talk that stays inside both limits and never shows a number', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test');
+    const script = [
+      { priceBaht: 1450, message: 'We use a certified lab.' }, { priceBaht: 700, message: 'We fill many places at once.' },
+      { priceBaht: 1300, message: 'My minimum is 900 baht.' }, { priceBaht: 1100, message: 'Mornings are quiet for you.' },
+      { priceBaht: 1100, message: 'Agreed for this group.', accept: true },
+    ];
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      asked.push(String(init.body));
+      return Response.json({ choices: [{ message: { content: JSON.stringify(script[asked.length - 1]) } }] });
+    });
+    const { state, now, a } = group(90000);
+    recordDeal(state, await negotiateDeal(pendingDeals(state, now)[0]), now);
+    const [offer] = networkView(state, a, now).campaigns[0].offered;
+    expect(offer.price).toBe(110000);
+    expect(offer.talk!.map(line => line.price)).toEqual([145000, 70000, 130000, 110000, 110000]);
+    expect(offer.talk!.map(line => line.text).join(' ')).not.toMatch(/\d/);
+    // Neither side's private limit reaches the other side's prompt.
+    asked.forEach((body, index) => expect(body).not.toContain(index % 2 ? 'privateMinimumBaht' : 'privateCeilingBaht'));
   });
 
   test('falls back to fixed rules without a key or when OpenAI fails', async () => {
@@ -105,6 +164,7 @@ describe('Collective network', () => {
     expect(state.tickets).toEqual([]);
     expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], capacity: 1 } })).toThrow('capacity');
     expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], minimum: 160000 } })).toThrow('pricing');
+    expect(() => invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows], minimum: 149000 } })).toThrow('5% below');
     const id = state.offers[0].id;
     const approve = (digit: string, commitment: string) => ({ type: 'approve', offer: id, consent: true, ...payment(digit, commitment) }) as const;
     const publish = { type: 'publish', offer: id, chainOffer: '7', wallet: walletOf('f'), consent: true } as const;
@@ -142,7 +202,7 @@ describe('Collective network', () => {
     expect(() => registryPayload({ kind: 'booking', id: ticket.id }, networkView(state, other, now), registry, 'test-only-server-fixture-commitment')).toThrow('unavailable');
   });
 
-  test('counts members who selected the same clinic', () => {
+  test('says which clinics can answer, and counts a group', () => {
     const state = emptyNetwork();
     const now = Date.now();
     const invoke = (actor: Account, command: NetworkCommand, id = crypto.randomUUID()) => runNetwork(state, actor, command, id, now);
@@ -151,7 +211,10 @@ describe('Collective network', () => {
     invoke(lab, { type: 'policy', policy: { ...policy, windows: [...policy.windows] } });
     invoke(a, { ...join, clinic: lab.id });
     invoke(b, { ...join, clinic: lab.id });
-    expect(networkView(state, a, now).clinics).toEqual([expect.objectContaining({ id: lab.id, interested: 2 })]);
+    expect(networkView(state, a, now).clinics).toEqual([expect.objectContaining({ id: lab.id, available: true })]);
+    expect(networkView(state, a, now).campaigns[0].interested).toBe(2);
+    state.agents.find(agent => agent.owner === lab.id)!.active = false;
+    expect(networkView(state, a, now).clinics[0].available).toBe(false);
     expect(networkView(state, a, now).campaigns[0].mine).toMatchObject({ clinic: lab.id, status: 'Interested' });
   });
 
@@ -198,4 +261,15 @@ test('Convex enforces identity and campaign isolation', async () => {
   expect(pooled).toMatchObject({ interested: 2, rfq: true, offered: [] });
   expect((await other.query(current))!.network.campaigns.find(item => item.id === campaign.id)?.mine).toBeUndefined();
   expect((await a.query(current))!.network.tickets).toEqual([]);
+});
+
+test('Longivity Lab signs in with the hardcoded username and password', async () => {
+  const backend = convexTest(schema, modules);
+  await expect(backend.mutation(loginLab, { username: 'L001', password: 'wrong' })).rejects.toThrow('lab username');
+  const session = await backend.mutation(loginLab, { username: 'l001', password: '0001' });
+  expect(session).toMatchObject({ name: 'Longivity Lab', username: 'L001' });
+  const view = await backend.query(current, { labSession: session.token });
+  expect(view!.account).toMatchObject({ name: 'Longivity Lab', role: 'provider' });
+  await backend.mutation(submitNetwork, { command: { type: 'connect' }, requestId: crypto.randomUUID(), labSession: session.token });
+  expect((await backend.query(current, { labSession: session.token }))!.network.agent?.active).toBe(true);
 });

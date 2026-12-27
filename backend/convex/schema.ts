@@ -9,8 +9,16 @@ const providerTable = () => defineTable({ key: v.string(), providerId: v.string(
 export default defineSchema({
   users: defineTable({
     key: v.string(), name: v.string(), role: v.union(v.literal('member'), v.literal('provider')),
-    opening: v.number(), connected: v.boolean(),
+    opening: v.number(), connected: v.boolean(), email: v.optional(v.string()),
   }).index('by_key', ['key']),
+  demoRuns: defineTable({
+    key: v.string(), startedBy: v.string(), startedAt: v.number(),
+    status: v.union(v.literal('running'), v.literal('done')),
+    region: v.optional(v.string()), window: v.optional(v.string()), clinic: v.optional(v.string()),
+  }).index('by_key', ['key']),
+  labSessions: defineTable({
+    token: v.string(), username: v.string(), expires: v.number(),
+  }).index('by_token', ['token']),
   providers: providerTable(),
   services: providerTable(),
   pricingRules: providerTable(),

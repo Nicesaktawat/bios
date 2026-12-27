@@ -89,6 +89,7 @@ There is no central backend. `chain-feed` can be switched off and the journey st
 | 6 | The chain gets salted commitments, `keccak256(salt, digest)` with a random 32-byte salt, never a plain hash of a report. | Lab values are guessable, so plain hashes leak. |
 | 7 | Real Kleros V2 on Arbitrum Sepolia, with a mock arbitrator for local tests. | It is the only V2 testnet with a full deployment, so the dispute can be real. |
 | 9 | Agent reasoning stays on the member's machine and never enters `chain-feed`. | It can reveal health information. |
+| 10 | Autopilot is optional. The agent gets its own small wallet, which the user fills once from their own wallet. Fixed code in the app, not the contract, checks a limit before each reservation, and the agent only reserves, pays, publishes and signs bookings. The agent never starts the service, confirms delivery or opens a dispute. | Removes the repeated wallet prompts. The loss is limited to what the user put in, and decision 1 still holds for the user's own wallet. The key is stored unencrypted in the browser, so this is for test money only. |
 | 8 | The app shows and charges small demo prices in test USDC, with a list price of 1.50 USDC. | Testnet USDC is limited. The UI labels them as testnet demo prices. The store and the agents' prompts still count 1 USDC as THB 1,000, which users never see. |
 
 ## 3. Contracts

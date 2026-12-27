@@ -1,39 +1,68 @@
 import { z } from 'zod';
 import { openAIConfigured, openAIJson } from './openai';
-import { highestGroupPrice, openNegotiations, pendingDeals, recordDeal, ruleDeal, type DealBrief, type DealResult, type NetworkState } from './network';
+import { highestGroupPrice, openNegotiations, pendingDeals, recordDeal, ruleDeal, type DealBrief, type DealResult, type NetworkState, type Talk } from './network';
 
-const priceReply = z.object({ priceBaht: z.number().positive().max(10000) }).strict();
+const turnReply = z.object({ priceBaht: z.number().positive().max(10000), message: z.string().default(''), accept: z.boolean().default(false) }).strict();
 const toMinor = (baht: number) => Math.round(baht * 100);
 const toBaht = (minor: number) => minor / 100;
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const ROUNDS = 3;
+/** A bigger group bargains harder. Both numbers are discounts from the list price. */
+const aim = (size: number) => size >= 10 ? { open: 0.4, goal: 0.3 } : size >= 5 ? { open: 0.35, goal: 0.24 } : size >= 3 ? { open: 0.3, goal: 0.18 } : { open: 0.25, goal: 0.13 };
 
+const style = 'Reply with JSON {"message": string, "priceBaht": number, "accept": boolean}. '
+  + 'message is one short sentence, at most 25 words, that argues for your side and answers the last argument. '
+  + 'Never write a number, a price, a limit or a currency in message. The screen shows your price next to it. '
+  + 'Set accept to true only if you take the other side\'s last price.';
+const prompts = {
+  provider: `You are the clinic's sales agent and you bargain with the agent of a group of customers. ${style} `
+    + 'Open at or just below the list price. Give ground in small steps and only for a reason, such as free capacity. Give a larger group a clearly lower price, and move towards the group in every round. Never go below your private minimum, and never say that you have one.',
+  collective: `You are the buying agent for a group of customers and you bargain with a clinic's agent. ${style} `
+    + 'You want a real discount because the clinic fills many places at once. Open at openingBaht or lower, then raise your offer in small steps towards goalBaht. Accept a price at or below goalBaht. Never go above your private ceiling, and never say that you have one.',
+};
+const fallbackText = { provider: 'This is what we can do for a group of this size.', collective: 'We bring the whole group at once, so we expect a better price.' };
+
+/** A number in the text could give away a private limit, so such a line is replaced. */
+function safeText(role: Talk['role'], message: string) {
+  const text = message.replace(/\s+/g, ' ').trim();
+  return !text || /\d/.test(text) ? fallbackText[role] : text.slice(0, 200);
+}
+
+/** The agents argue in turns. The code, not the model, keeps every price inside the limits of both sides. */
 async function askAgents(brief: DealBrief): Promise<DealResult> {
-  const shared = {
-    service: 'Metabolic baseline panel',
-    currency: 'THB',
-    groupSize: brief.groupSize,
-    threshold: brief.threshold,
-    listPriceBaht: toBaht(brief.standard),
-  };
-  const highestGroupPriceBaht = toBaht(Math.min(highestGroupPrice(brief.standard), brief.budgetCeiling));
-  const opening = await openAIJson(
-    'You are the clinic provider agent. Reply with JSON {"priceBaht": number}. Open at the public list price unless capacity is tight. Do not go below the private minimum or above list.',
-    { ...shared, minimumBaht: toBaht(brief.minimum), capacity: brief.capacity },
-    priceReply,
-  );
-  const counter = await openAIJson(
-    'You are the collective demand agent. Reply with JSON {"priceBaht": number}. You buy for the whole group and want a real discount, so ask for less than the opening price: about 10% less for 2 members, 20% less for 5, and 30% less for 10 or more. Do not exceed the budget ceiling.',
-    { ...shared, budgetCeilingBaht: toBaht(brief.budgetCeiling), openingBaht: opening.priceBaht },
-    priceReply,
-  );
-  const closing = await openAIJson(
-    'You are the clinic provider agent. Reply with JSON {"priceBaht": number}. Answer the collective counter with a final group quote between the private minimum and the highest group price. The list price is for single customers, so never quote it to a group. If the counter is at or above your private minimum, stay close to it. A larger group gets a lower price.',
-    { ...shared, minimumBaht: toBaht(brief.minimum), highestGroupPriceBaht, capacity: brief.capacity, counterBaht: counter.priceBaht },
-    priceReply,
-  );
-  return {
-    campaign: brief.campaign, provider: brief.provider,
-    initial: toMinor(opening.priceBaht), counter: toMinor(counter.priceBaht), final: toMinor(closing.priceBaht),
-  };
+  const ceiling = Math.min(highestGroupPrice(brief.standard), brief.budgetCeiling);
+  const { open, goal } = aim(brief.groupSize);
+  const opening = Math.min(ceiling, brief.standard * (1 - open));
+  const target = Math.min(ceiling, brief.standard * (1 - goal));
+  const talk: Talk[] = [];
+  const say = (role: Talk['role'], price: number, message: string) => { talk.push({ role, price, text: safeText(role, message) }); };
+  let ask = brief.standard;
+  let bid = 0;
+  let final = 0;
+  const turn = (role: Talk['role'], round: number, limit: object) => openAIJson(prompts[role], {
+    service: 'Metabolic baseline panel', groupSize: brief.groupSize, listPriceBaht: toBaht(brief.standard), round, lastRound: round === ROUNDS, ...limit,
+    talk: talk.map(line => ({ from: line.role === 'provider' ? 'clinic' : 'group', priceBaht: toBaht(line.price), message: line.text })),
+  }, turnReply, 300);
+
+  for (let round = 1; round <= ROUNDS && !final; round++) {
+    const lab = await turn('provider', round, { privateMinimumBaht: toBaht(brief.minimum), freeCapacity: brief.capacity });
+    ask = clamp(toMinor(lab.priceBaht), brief.minimum, ask);
+    if (bid >= brief.minimum && (lab.accept || ask <= bid)) {
+      say('provider', final = bid, lab.accept ? lab.message : 'Agreed. We take the price of the group.');
+      break;
+    }
+    say('provider', ask, lab.message);
+    const group = await turn('collective', round, { privateCeilingBaht: toBaht(ceiling), openingBaht: toBaht(opening), goalBaht: toBaht(target) });
+    const offered = clamp(toMinor(group.priceBaht), Math.max(100, bid), round === 1 ? Math.max(100, Math.floor(opening)) : ceiling);
+    if (ask <= ceiling && ((group.accept && (round > 1 || ask <= target)) || offered >= ask)) say('collective', final = ask, group.accept ? group.message : 'Agreed. The group takes this price.');
+    else say('collective', bid = Math.min(offered, ask), group.message);
+  }
+  if (!final) {
+    final = clamp(Math.floor((ask + bid) / 200) * 100, brief.minimum, ceiling);
+    say('provider', final, final === bid ? 'Agreed. We take the price of the group.' : 'This is our final price for the group.');
+  }
+  const first = (role: Talk['role']) => talk.find(line => line.role === role)!.price;
+  return { campaign: brief.campaign, provider: brief.provider, initial: first('provider'), counter: first('collective'), final, talk };
 }
 
 /** Falls back to fixed rules, so a missing key or an OpenAI outage cannot leave a group without a price. */

@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronLeft, ChevronRight, Footprints, LockKeyhole, Moon, Plus, Sparkles, Target, TrendingUp } from 'lucide-react';
@@ -8,7 +8,9 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Snapshot } from '@bios/backend/model';
 import { defaultPolicy, service, type ClinicListing } from '@bios/backend/network';
+import { approveSlot } from '@/lib/agent-wallet';
 import { markerUnits, vault, type Log, type Marker, type Reading } from '@/lib/health';
+import { parseSleepHours, parseSteps, seedVault } from '@/lib/seed-vault';
 import { biomeAge } from '@/lib/biome-age';
 import { budgetOf, formatDate, Modal, money, toPrice } from './ui';
 import { activeMemberCampaign, type RunNetwork } from './network';
@@ -58,9 +60,6 @@ export function Trends({ readings, synthetic, compact = false }: { readings: Rea
   </section>;
 }
 
-const demoEnd = '2026-12-26';
-const sleepSamples = [7.1, 6.6, 7.4, 7.8, 6.9, 7.2, 8, 7.6, 7.2, 7.4];
-const stepSamples = [6900, 9100, 7300, 10820, 6560, 7320, 9420, 10420, 8260, 8420];
 const checkInKinds = ['Sleep', 'Movement', 'Nutrition', 'Habit'] as const;
 
 type Signal = {
@@ -68,7 +67,6 @@ type Signal = {
   color: 'mint' | 'violet'; icon: typeof Moon;
   history: { date: string; value: number }[];
   logs: Log[];
-  isDemo: boolean;
   target: number;
 };
 
@@ -76,28 +74,31 @@ function dateOffset(date: string, days: number) {
   return new Date(new Date(date).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-function checkIns(logs: Log[], date: string, isDemo: boolean) {
-  if (isDemo) return checkInKinds.filter(kind => kind !== 'Habit' && (kind !== 'Nutrition' || Number(date.slice(-2)) % 3 !== 0));
+function checkIns(logs: Log[], date: string) {
   return checkInKinds.filter(kind => logs.some(log => log.date === date && log.kind === kind));
 }
 
-function buildSignal(kind: 'Sleep' | 'Movement', date: string, logs: Log[], isDemo: boolean): Signal {
+function dayMetric(kind: 'Sleep' | 'Movement', logs: Log[], date: string) {
+  const dayLogs = logs.filter(log => log.date === date && log.kind === kind);
+  if (kind === 'Sleep') return dayLogs.map(log => parseSleepHours(log.detail)).find(value => value !== undefined) ?? 0;
+  return dayLogs.reduce((sum, log) => sum + (parseSteps(log.detail) ?? 0), 0);
+}
+
+function buildSignal(kind: 'Sleep' | 'Movement', date: string, logs: Log[]): Signal {
   const sleep = kind === 'Sleep';
   const target = sleep ? 8 : 10000;
-  const samples = sleep ? sleepSamples : stepSamples;
   const history = Array.from({ length: 7 }, (_, index) => {
     const day = dateOffset(date, index - 6);
-    const offset = Math.round((new Date(day).getTime() - new Date(demoEnd).getTime()) / 86_400_000);
-    return { date: day, value: isDemo ? samples.at(offset - 1) ?? 0 : logs.filter(log => log.date === day && log.kind === kind).length };
+    return { date: day, value: dayMetric(kind, logs, day) };
   });
   const today = history.at(-1)!.value;
   return {
     title: kind, value: today ? new Intl.NumberFormat('en-US').format(today) : '—',
-    unit: isDemo ? sleep ? 'hrs' : 'steps' : 'logs',
-    progress: isDemo ? Math.min(100, Math.round(today / target * 100)) : undefined,
-    note: isDemo ? sleep ? 'of an 8-hour target' : 'of a 10,000-step target' : today ? 'Saved on this device' : 'No entries for this day',
+    unit: sleep ? 'hrs' : 'steps',
+    progress: today ? Math.min(100, Math.round(today / target * 100)) : undefined,
+    note: today ? sleep ? 'of an 8-hour target' : 'of a 10,000-step target' : 'No entries for this day',
     color: sleep ? 'mint' : 'violet', icon: sleep ? Moon : Footprints,
-    history, target, isDemo,
+    history, target,
     logs: logs.filter(log => log.kind === kind && log.date === date),
   };
 }
@@ -135,8 +136,8 @@ function SignalDial({ signal }: { signal: Signal }) {
 }
 
 function SignalDetails({ signal, onClose }: { signal: Signal; onClose: () => void }) {
-  const max = Math.max(signal.isDemo ? signal.target : 1, ...signal.history.map(item => item.value));
-  return <Modal title={signal.title} description={signal.isDemo ? 'Seven days of synthetic demo data.' : 'Seven days of entries from this health vault.'} onClose={onClose}>
+  const max = Math.max(signal.target, ...signal.history.map(item => item.value));
+  return <Modal title={signal.title} description="Seven days of entries from this health vault." onClose={onClose}>
     <div className={`metric-detail metric-${signal.color}`}>
       <SignalDial signal={signal} /><p>{signal.progress !== undefined && <strong>{signal.progress}% </strong>}{signal.note}</p>
       <div className="history-bars" role="img" aria-label={signal.history.map(item => `${formatDate(item.date)}: ${item.value} ${signal.unit}`).join(', ')}>
@@ -151,8 +152,8 @@ function SignalDetails({ signal, onClose }: { signal: Signal; onClose: () => voi
   </Modal>;
 }
 
-function RoutineBalance({ logs, date, demo }: { logs: Log[]; date: string; demo: boolean }) {
-  const week = Array.from({ length: 7 }, (_, index) => checkIns(logs, dateOffset(date, index - 6), demo));
+function RoutineBalance({ logs, date }: { logs: Log[]; date: string }) {
+  const week = Array.from({ length: 7 }, (_, index) => checkIns(logs, dateOffset(date, index - 6)));
   const palette = ['#9ce7ca', '#bfb7f3', '#9dc9e6', '#e7cf99'];
   const routines = checkInKinds.map((kind, index) => ({
     kind, count: week.filter(day => day.includes(kind)).length, color: palette[index],
@@ -171,48 +172,42 @@ function RoutineBalance({ logs, date, demo }: { logs: Log[]; date: string; demo:
   </div>;
 }
 
-function clinicTitle(clinic: ClinicListing, index: number) {
-  if (clinic.id === 'demo-provider' || clinic.name === 'Mitra Diagnostics' || /^bios demo clinic$/i.test(clinic.name) || (!clinic.name && index === 0)) return 'Bios demo clinic';
-  return clinic.name;
-}
-
-function ClinicDealCard({ clinic, index, campaign, busy, dealing, onDeal }: {
-  clinic: ClinicListing; index: number; campaign: ReturnType<typeof activeMemberCampaign>; busy: boolean; dealing: boolean; onDeal: () => void;
+function ClinicDealCard({ clinic, index, campaign, campaigns, busy, dealing, onDeal }: {
+  clinic: ClinicListing; index: number; campaign: ReturnType<typeof activeMemberCampaign>; campaigns: Snapshot['network']['campaigns']; busy: boolean; dealing: boolean; onDeal: () => void;
 }) {
-  const title = clinicTitle(clinic, index);
+  const title = clinic.name;
   const offer = campaign?.offered.find(item => item.provider === clinic.id);
   const price = offer?.price ?? clinic.standard;
-  const place = `${clinic.region} · ${clinic.windows[0] ?? defaultPolicy.windows[0]}`;
   const selected = campaign?.mine?.clinic === clinic.id || (!campaign?.mine?.clinic && Boolean(campaign) && index === 0);
-  const matched = clinic.interested >= 2;
-  const target = Math.max(clinic.threshold, 5);
-  const almost = clinic.interested >= target - 1 || clinic.interested / target >= 0.6;
-  const hot = matched && almost;
+  const window = selected && campaign ? campaign.window : clinic.windows[0] ?? defaultPolicy.windows[0];
+  // The same group as on the Campaigns page, so each member counts once.
+  const group = campaigns.find(item => item.closesAt > Date.now() && item.region === clinic.region && item.window === window);
+  const members = clinic.available && group ? group.interested + group.committed + group.confirmed : 0;
+  const hot = members >= clinic.threshold;
   const headingId = `suggested-clinic-${clinic.id}`;
-  const negotiating = selected && !offer;
 
   return <article className={`suggested-service ${hot ? 'is-hot' : ''}`} aria-labelledby={headingId}>
     <div className="suggested-service-copy">
-      <p className="suggested-service-kicker">{hot ? 'Hot deal' : 'Suggested clinic'}</p>
+      <p className="suggested-service-kicker">{!clinic.available ? 'Not available yet' : hot ? 'Hot deal' : 'Suggested clinic'}</p>
       <h2 id={headingId}>{title}</h2>
       <p className="suggested-service-panel">{service.title}</p>
-      <p className="suggested-service-place">{place}</p>
+      <p className="suggested-service-place">{clinic.region} · {window}</p>
     </div>
     <div className="suggested-service-deal">
       <p className="suggested-service-price"><strong>{money(price)}</strong><span>{offer ? 'Group quote' : 'List price'} · testnet demo</span></p>
-      {selected ? <Link className="button suggested-service-cta" href="/campaigns">{negotiating ? 'Agent dealing' : 'View deal'} <ArrowRight size={16} /></Link>
-        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
+      {selected ? <Link className="button suggested-service-cta" href="/campaigns">{offer ? 'View deal' : campaign?.dealing ? 'Agent dealing' : 'View group'} <ArrowRight size={16} /></Link>
+        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing || !clinic.available} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
     </div>
-    {selected && !offer && <div className="clinic-deal-orb" role="status" aria-label="Your agent is negotiating with the clinic agent"><i /></div>}
+    {selected && !offer && campaign?.dealing && <div className="clinic-deal-orb" role="status" aria-label="Your agent is negotiating with the clinic agent"><i /></div>}
     {selected && offer && <p className="agent-deal-status" role="status">Your agent returned a group price.</p>}
-    {matched && <div className="clinic-campaign" aria-label={`${title} collective campaign`}>
+    {members > 0 && <div className="clinic-campaign" aria-label={`${title} collective campaign`}>
       <div className="clinic-campaign-top">
         <p>Blood Test Collective Campaign</p>
         <span className={`clinic-campaign-badge ${hot ? 'is-hot' : ''}`}>{hot ? 'Hot deal' : 'Waiting'}</span>
       </div>
-      <p className="clinic-campaign-count"><strong>{clinic.interested}/{target}</strong><span>Interested Members</span></p>
-      <div className="clinic-campaign-bar" role="progressbar" aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(clinic.interested, target)} aria-label={`${clinic.interested} of ${target} interested members`}>
-        <i style={{ width: `${Math.min(100, clinic.interested / target * 100)}%` }} />
+      <p className="clinic-campaign-count"><strong>{members}/{clinic.threshold}</strong><span>{members === 1 ? 'member' : 'members'} · group opens at {clinic.threshold}</span></p>
+      <div className="clinic-campaign-bar" role="progressbar" aria-valuemin={0} aria-valuemax={clinic.threshold} aria-valuenow={Math.min(members, clinic.threshold)} aria-label={`${members} members, ${clinic.threshold} needed`}>
+        <i style={{ width: `${Math.min(100, members / clinic.threshold * 100)}%` }} />
       </div>
     </div>}
   </article>;
@@ -231,8 +226,10 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
     setDealing(clinic.id);
     try {
       if (!data.network.agent?.active && !await run({ type: 'connect' }, 'Agent connected.')) return;
+      const slot = { region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0] };
+      await approveSlot(data.account.id, slot);
       const joined = await run({
-        type: 'join', region: clinic.region, window: clinic.windows[0] ?? defaultPolicy.windows[0],
+        type: 'join', ...slot,
         budget, consent: true, clinic: clinic.id,
       }, 'Your agent is negotiating a group price.');
       if (joined) router.push('/campaigns');
@@ -242,7 +239,7 @@ function SuggestedService({ data, busy, run }: { data: Snapshot; busy: boolean; 
   return <section className="clinic-deals" aria-labelledby="clinic-deals">
     <div className="section-head"><h2 id="clinic-deals">Clinic deals</h2><span>One click lets your agent negotiate</span></div>
     <div className="clinic-stack">
-      {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} busy={busy}
+      {clinics.map((clinic, index) => <ClinicDealCard key={clinic.id} clinic={clinic} index={index} campaign={campaign} campaigns={data.network.campaigns} busy={busy}
         dealing={dealing === clinic.id} onDeal={() => void deal(clinic)} />)}
       {!clinics.length && <p className="muted">No clinic has joined yet.</p>}
     </div>
@@ -253,8 +250,10 @@ export function Overview({ data, demo, busy, run }: { data?: Snapshot; demo: boo
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<'Sleep' | 'Movement'>();
   const calendarToday = new Date().toISOString().slice(0, 10);
-  const today = demo ? demoEnd : calendarToday;
-  const date = dateOffset(today, offset);
+  const date = dateOffset(calendarToday, offset);
+  useEffect(() => {
+    if (data?.account.id) void seedVault(data.account.id);
+  }, [data?.account.id]);
   const local = useLiveQuery(async () => {
     if (!data) return null;
     const db = vault(data.account.id);
@@ -268,9 +267,8 @@ export function Overview({ data, demo, busy, run }: { data?: Snapshot; demo: boo
   const firstName = data?.account.name.split(' ')[0] ?? (demo ? 'Alex' : undefined);
   const readings = local?.readings ?? [];
   const logs = local?.logs ?? [];
-  const demoLogs = demo && logs.length === 0;
-  const checked = checkIns(logs, date, demoLogs);
-  const signals = [buildSignal('Sleep', date, logs, demoLogs), buildSignal('Movement', date, logs, demoLogs)];
+  const checked = checkIns(logs, date);
+  const signals = [buildSignal('Sleep', date, logs), buildSignal('Movement', date, logs)];
   const detail = signals.find(signal => signal.title === selected);
   const age = local && biomeAge(local.readings, local.reports, local.profile?.birthDate, calendarToday);
   const booking = data?.network?.tickets.find(item => item.status !== 'Completed');
@@ -299,7 +297,7 @@ export function Overview({ data, demo, busy, run }: { data?: Snapshot; demo: boo
         <div className="section-head"><h2 id="daily-signals">Daily signals</h2><Link href="/health#daily-logs">Daily logs <ChevronRight size={15} /></Link></div>
         <div className="signal-date">
           <div className="day-picker">
-            <button onClick={() => setOffset(offset - 1)} disabled={offset <= (demoLogs ? -3 : -365)} aria-label="Previous day"><ChevronLeft size={17} /></button>
+            <button onClick={() => setOffset(offset - 1)} disabled={offset <= -365} aria-label="Previous day"><ChevronLeft size={17} /></button>
             <time dateTime={date} aria-live="polite">{offset === 0 ? 'Today' : formatDate(date)}</time>
             <button onClick={() => setOffset(offset + 1)} disabled={offset === 0} aria-label="Next day"><ChevronRight size={17} /></button>
           </div>
@@ -315,7 +313,7 @@ export function Overview({ data, demo, busy, run }: { data?: Snapshot; demo: boo
     {data && <SuggestedService data={data} busy={busy} run={run} />}
 
     <div className="longevity-grid lower-grid">
-      <Trends readings={readings} synthetic={demo && readings.length === 0} />
+      <Trends readings={readings} />
       <section className="panel follow-up">
         <div className="section-head"><h2>Next steps</h2><Sparkles size={17} /></div>
         <Link className="next-step" href="/agent"><span className="rail-icon mint"><Sparkles size={17} /></span><span><b>{readings.length ? 'Review your baseline' : 'Set up your baseline'}</b><small>Personal Agent</small></span><ArrowUpRight size={15} /></Link>
@@ -326,7 +324,7 @@ export function Overview({ data, demo, busy, run }: { data?: Snapshot; demo: boo
 
     <section className="panel check-in-list"><div className="section-head"><h2>Daily routines</h2><Link href="/health#daily-logs">Add a log <ArrowRight size={15} /></Link></div>
       <ul className="today-routines">{checkInKinds.map(kind => <li key={kind}><span className={`routine-state ${checked.includes(kind) ? 'is-done' : ''}`}>{checked.includes(kind) && <Check size={13} />}</span>{kind}</li>)}</ul>
-      <RoutineBalance logs={logs} date={date} demo={demoLogs} />
+      <RoutineBalance logs={logs} date={date} />
       <p><LockKeyhole size={13} /> Your health records stay on this device.</p>
     </section>
 

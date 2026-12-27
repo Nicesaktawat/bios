@@ -1,20 +1,24 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Activity, ArrowDownUp, ArrowUpRight, Bell, ChevronsUpDown, ChevronRight, CircleHelp, FileCheck2, FlaskConical, HeartPulse, LayoutGrid, Menu, Scale, ShieldCheck, Sparkles, Users, X } from 'lucide-react';
-import { ClerkProvider, SignInButton, SignOutButton, useAuth } from '@clerk/nextjs';
+import { Activity, ArrowDownUp, ArrowUpRight, Bell, ChevronsUpDown, ChevronDown, ChevronRight, CircleHelp, FileCheck2, FlaskConical, HeartPulse, LayoutGrid, Menu, Scale, ShieldCheck, Sparkles, Users, X } from 'lucide-react';
+import { ClerkProvider, SignInButton, SignOutButton, useAuth, useUser } from '@clerk/nextjs';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { ConvexReactClient, useMutation, useQuery, useConvexAuth } from 'convex/react';
-import { current, ensureMember, submitNetwork } from '@bios/backend/convex';
+import { current, ensureMember, loginLab, logoutLab, submitNetwork } from '@bios/backend/convex';
 import type { Snapshot } from '@bios/backend/model';
+import { seedVault } from '@/lib/seed-vault';
 import { Overview } from './overview';
 import { Health, PersonalAgent } from './health';
 import { Bookings, Campaigns, Catalog, ProviderHome, type RunNetwork } from './network';
+import { AgentRunner } from './agent-ui';
 import { demoProfiles, type DemoProfile } from '@bios/backend/seed';
 import { requestError } from '@/lib/errors';
 import { Modal, Toast, useUI } from './ui';
+import { DemoDeal } from './demo-deal';
+import { canRunDemoDeal } from '@/lib/demo-accounts';
 
 const memberNav = [
   { name: 'Overview', path: '/overview', icon: LayoutGrid },
@@ -49,12 +53,50 @@ const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const convex = convexUrl && clerkKey ? new ConvexReactClient(convexUrl) : null;
 
+const labSessionKey = 'bios-lab-session';
+
 export function Bios({ route }: { route: string }) {
   if (convex && clerkKey) return <ClerkProvider publishableKey={clerkKey}>
     <ConvexProviderWithClerk client={convex} useAuth={useAuth}><Connected route={route} /></ConvexProviderWithClerk>
   </ClerkProvider>;
   if (Boolean(convexUrl) !== Boolean(clerkKey)) return <div className="center-screen"><Brand /><h1>Configuration incomplete</h1><p>Set both Convex and Clerk public configuration values.</p></div>;
   return <Demo route={route} />;
+}
+
+function LoginScreen({ onLabSession }: { onLabSession: (token: string) => void }) {
+  const login = useMutation(loginLab);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [issue, setIssue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setIssue('');
+    try {
+      const result = await login({ username, password });
+      onLabSession(result.token);
+    } catch (error) {
+      setIssue('Check the lab username and password.');
+    } finally { setBusy(false); }
+  }
+
+  return <div className="center-screen login-screen">
+    <Brand />
+    <h1>Sign in to BIOS</h1>
+    <SignInButton mode="modal"><button className="button primary">Sign in <ArrowUpRight size={16} /></button></SignInButton>
+    <button className="button secondary lab-toggle" type="button" aria-expanded={open} aria-controls="lab-login" onClick={() => setOpen(value => !value)}>
+      Longivity Lab <ChevronDown size={16} className={open ? 'lab-toggle-open' : undefined} />
+    </button>
+    {open && <form id="lab-login" className="lab-login" onSubmit={event => void submit(event)}>
+      <label>Username<input name="username" autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} /></label>
+      <label>Password<input name="password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      {issue && <p role="alert">{issue}</p>}
+      <button className="button secondary" disabled={busy || !username || !password}>Open lab portal</button>
+    </form>}
+  </div>;
 }
 
 function Demo({ route }: { route: string }) {
@@ -120,15 +162,41 @@ function Demo({ route }: { route: string }) {
 function Connected({ route }: { route: string }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const { getToken, userId } = useAuth();
-  const data = useQuery(current, isAuthenticated ? {} : 'skip');
+  const { user } = useUser();
+  const email = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses[0]?.emailAddress;
+  const [labSession, setLabSession] = useState<string | null>(null);
+  const [labReady, setLabReady] = useState(false);
+  const data = useQuery(current, labSession ? { labSession } : isAuthenticated ? {} : 'skip');
   const mutate = useMutation(submitNetwork);
-  const getNetworkToken = useCallback(() => getToken({ template: 'convex' }), [getToken]);
+  const leaveLab = useMutation(logoutLab);
+  const getNetworkToken = useCallback(() => labSession ? Promise.resolve(labSession) : getToken({ template: 'convex' }), [getToken, labSession]);
   const [busy, setBusy] = useState(false);
   const notify = useUI(state => state.notify);
+  const router = useRouter();
+
+  useEffect(() => {
+    setLabSession(localStorage.getItem(labSessionKey));
+    setLabReady(true);
+  }, []);
+
+  function saveLabSession(token: string) {
+    localStorage.setItem(labSessionKey, token);
+    setLabSession(token);
+    router.push('/provider/dashboard');
+  }
+
+  async function clearLabSession() {
+    const token = labSession;
+    localStorage.removeItem(labSessionKey);
+    setLabSession(null);
+    if (token) await leaveLab({ labSession: token }).catch(() => {});
+    router.push('/overview');
+  }
+
   const run: RunNetwork = async (command, message = 'Saved.') => {
     setBusy(true);
     try {
-      await mutate({ command, requestId: crypto.randomUUID() });
+      await mutate({ command, requestId: crypto.randomUUID(), ...(labSession ? { labSession } : {}) });
       notify(message);
       return true;
     } catch (error) {
@@ -136,12 +204,11 @@ function Connected({ route }: { route: string }) {
       return false;
     } finally { setBusy(false); }
   }
-  if (!isLoading && !isAuthenticated) return <div className="center-screen"><Brand /><h1>Sign in to BIOS</h1>
-    <SignInButton mode="modal"><button className="button primary">Sign in <ArrowUpRight size={16} /></button></SignInButton>
-  </div>;
-  if (data === null && isAuthenticated) return <AccountSetup key={userId} />;
+  if (!labReady) return <div className="center-screen" role="status">Connecting to BIOS…</div>;
+  if (!labSession && !isLoading && !isAuthenticated) return <LoginScreen onLabSession={saveLabSession} />;
+  if (!labSession && data === null && isAuthenticated) return <AccountSetup key={userId} />;
   if (!data) return <div className="center-screen" role="status">Connecting to BIOS…</div>;
-  return <Workspace route={route} data={data} run={run} busy={busy} getToken={getNetworkToken} />;
+  return <Workspace route={route} data={data} run={run} busy={busy} getToken={getNetworkToken} signOutLab={labSession ? clearLabSession : undefined} email={email} />;
 }
 
 function AccountSetup() {
@@ -172,9 +239,10 @@ function Brand({ href = "/" }: { href?: string }) {
 type WorkspaceProps = {
   route: string; data?: Snapshot; run: RunNetwork; busy: boolean; demo?: boolean; issue?: string; connectionLost?: boolean;
   change?: (p: Profile) => void; getToken?: () => Promise<string | null>;
+  signOutLab?: () => Promise<void>; email?: string;
 };
 
-function Workspace({ route, data, run, busy, change, getToken, demo = false, issue, connectionLost }: WorkspaceProps) {
+function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo = false, issue, connectionLost, email }: WorkspaceProps) {
   const [modal, setModal] = useState<'workspace' | 'notifications' | 'privacy' | null>(null);
   const [menu, setMenu] = useState(false);
   const provider = data?.account.role === 'provider' || (!data && route.startsWith('provider/'));
@@ -183,6 +251,12 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
   const moreActive = !dockNav.some(item => item.path === `/${route}`);
   const moreButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const account = data?.account;
+
+  useEffect(() => {
+    if (!account || provider) return;
+    void seedVault(account.id);
+  }, [account, provider]);
 
   useEffect(() => {
     if (!menu) return;
@@ -202,7 +276,6 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
   }
   const ticketRoute = route.startsWith('ticket/');
   const mismatch = Boolean(data && !ticketRoute && provider !== route.startsWith('provider/'));
-  const account = data?.account;
   const initials = account?.name.split(' ').slice(0, 2).map(part => part[0]).join('') ?? 'AM';
   const updates = data?.network?.pending ?? 0;
   const network = data?.network ? { data: data.network, run, busy, provider, account: data.account.id, demo, getToken } : null;
@@ -220,7 +293,7 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
     switch (route) {
       case 'overview': content = <Overview key={data?.account.id ?? 'loading'} data={data} demo={demo} busy={busy} run={run} />; break;
       case 'health': content = <Health key={account!.id} account={account!.id} data={data} />; break;
-      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} getToken={getToken} />; break;
+      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} run={run} getToken={getToken} />; break;
       case 'campaigns': case 'collective': case 'marketplace': case 'wallet': case 'provider/negotiations':
         content = network && <Campaigns key={account?.id} {...network} />; break;
       case 'agreements': case 'provider/agreements': case 'provider/fulfillment': case 'disputes': case 'provider/disputes':
@@ -246,7 +319,7 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
           <button className="sidebar-tool" onClick={() => { setMenu(false); setModal('privacy'); }}><ShieldCheck size={17} /><span>Privacy controls</span></button>
         </div>
         <button className="profile" aria-label="Switch workspace" onClick={() => { setMenu(false); setModal('workspace'); }}>
-          <span className="avatar">{initials}</span><span><b>{account?.name ?? (provider ? 'Mitra Diagnostics' : 'Alex Morgan')}</b><small>{provider ? 'Service provider' : 'BIOS member'}</small></span>
+          <span className="avatar">{initials}</span><span><b>{account?.name ?? (provider ? 'Longivity Lab' : 'Alex Morgan')}</b><small>{provider ? 'Service provider' : 'BIOS member'}</small></span>
           <ChevronsUpDown size={16} />
         </button>
       </div>
@@ -254,6 +327,7 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
     {menu && <div className="menu-scrim" aria-hidden="true" onClick={closeNavigation} />}
     <div className={`workspace ${route === 'overview' && !provider ? 'workspace-overview' : ''}`}>
       <main id="main-content" className="main">{content}</main>
+      {data && !demo && canRunDemoDeal(email) && <DemoDeal email={email} data={data} run={run} />}
     </div>
     <nav className="mobile-nav" aria-label="Mobile navigation">
       {linkList(dockNav)}
@@ -264,7 +338,8 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
       {change ? <div className="choice-list">
         {demoProfiles.map(item =>
           <button key={item.id} className="choice" disabled={busy} onClick={() => { change(item.id); setModal(null); }}><ArrowDownUp size={17} /><span>{item.name}<small>{item.role === 'provider' ? 'Provider' : 'Member'}</small></span><ChevronRight size={16} /></button>)}
-      </div> : <SignOutButton><button className="button secondary">Sign out</button></SignOutButton>}
+      </div> : signOutLab ? <button className="button secondary" onClick={() => void signOutLab()}>Sign out</button>
+        : <SignOutButton><button className="button secondary">Sign out</button></SignOutButton>}
     </Modal>}
     {modal === 'notifications' && <Modal title="Notifications" description="Updates from your coordination workspace." onClose={() => setModal(null)}>
       {updates ? <Link className="choice" onClick={() => setModal(null)} href={provider ? '/provider/negotiations' : '/agreements'}><Bell size={16} />{updates} {provider ? 'quote requests' : 'deliveries to review'}<ChevronRight size={16} /></Link> : <p className="muted">You’re all caught up.</p>}
@@ -273,6 +348,7 @@ function Workspace({ route, data, run, busy, change, getToken, demo = false, iss
       <p className="muted">Campaigns share approved service requests. External agent summaries require your approval.</p>
       {!provider && <Link className="button secondary" href="/health" onClick={() => setModal(null)}><CircleHelp size={16} /> Manage local data</Link>}
     </Modal>}
+    {network && <AgentRunner key={network.account} data={network.data} run={run} provider={provider} account={network.account} />}
     <Toast />
   </div>;
 }
