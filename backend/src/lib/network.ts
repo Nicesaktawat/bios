@@ -185,27 +185,63 @@ export function pendingDeals(state: NetworkState, now: number): DealBrief[] {
   return deals;
 }
 
-export function recordDeal(state: NetworkState, deal: DealResult, now: number) {
-  const campaign = state.campaigns.find(item => item.id === deal.campaign);
-  const policy = state.policies.find(item => item.id === deal.provider);
+const clampPrice = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.round(value)));
+
+function openDeal(state: NetworkState, campaignId: string, provider: string, now: number) {
+  const campaign = state.campaigns.find(item => item.id === campaignId);
+  const policy = state.policies.find(item => item.id === provider);
   if (!campaign || !policy || campaign.closesAt <= now) return;
-  if (state.offers.some(offer => offer.campaign === deal.campaign && offer.provider === deal.provider && offer.deadline > now)) return;
-  const brief = pendingDeals(state, now).find(item => item.campaign === deal.campaign && item.provider === deal.provider);
+  if (state.offers.some(offer => offer.campaign === campaignId && offer.provider === provider && offer.deadline > now)) return;
+  const brief = pendingDeals(state, now).find(item => item.campaign === campaignId && item.provider === provider);
   if (!brief) return;
-  const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.round(value)));
-  const initial = clamp(deal.initial, policy.minimum, policy.standard);
-  const counter = clamp(deal.counter, 100, Math.min(brief.budgetCeiling, policy.standard));
-  const final = clamp(deal.final, policy.minimum, Math.min(highestGroupPrice(policy.standard), brief.budgetCeiling));
   const previous = state.offers.filter(offer => offer.campaign === campaign.id && offer.provider === policy.id);
   const id = `${campaign.id}/${policy.id}/${previous.length + 1}`;
-  state.messages.push({ id: `${id}/initial`, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: initial });
-  state.messages.push({ id: `${id}/counter`, campaign: campaign.id, provider: policy.id, role: 'collective', type: 'Counter', at: now, price: counter });
+  return { campaign, policy, brief, id, initialId: `${id}/initial`, counterId: `${id}/counter` };
+}
+
+export function dealProgress(state: NetworkState, campaign: string, provider: string, now: number) {
+  const open = openDeal(state, campaign, provider, now);
+  if (!open) return { done: true as const };
+  const initial = state.messages.find(item => item.id === open.initialId)?.price;
+  const counter = state.messages.find(item => item.id === open.counterId)?.price;
+  const final = state.messages.find(item => item.id === open.id)?.price;
+  return { done: false as const, initial, counter, final };
+}
+
+export function recordDealOpening(state: NetworkState, deal: Pick<DealResult, 'campaign' | 'provider' | 'initial'>, now: number) {
+  const open = openDeal(state, deal.campaign, deal.provider, now);
+  if (!open || state.messages.some(item => item.id === open.initialId)) return;
+  const initial = clampPrice(deal.initial, open.policy.minimum, open.policy.standard);
+  state.messages.push({ id: open.initialId, campaign: open.campaign.id, provider: open.policy.id, role: 'provider', type: 'Quote', at: now, price: initial });
+}
+
+export function recordDealCounter(state: NetworkState, deal: Pick<DealResult, 'campaign' | 'provider' | 'counter'>, now: number) {
+  const open = openDeal(state, deal.campaign, deal.provider, now);
+  if (!open || !state.messages.some(item => item.id === open.initialId) || state.messages.some(item => item.id === open.counterId)) return;
+  const counter = clampPrice(deal.counter, 100, Math.min(open.brief.budgetCeiling, open.policy.standard));
+  state.messages.push({ id: open.counterId, campaign: open.campaign.id, provider: open.policy.id, role: 'collective', type: 'Counter', at: now, price: counter });
+}
+
+export function recordDealFinal(state: NetworkState, deal: Pick<DealResult, 'campaign' | 'provider' | 'final'>, now: number) {
+  const open = openDeal(state, deal.campaign, deal.provider, now);
+  if (!open || !state.messages.some(item => item.id === open.counterId) || state.messages.some(item => item.id === open.id)) return;
+  const final = clampPrice(deal.final, open.policy.minimum, Math.min(highestGroupPrice(open.policy.standard), open.brief.budgetCeiling));
+  state.messages.push({ id: open.id, campaign: open.campaign.id, provider: open.policy.id, role: 'provider', type: 'Quote', at: now, price: final });
+}
+
+export function recordDeal(state: NetworkState, deal: DealResult, now: number) {
+  const open = openDeal(state, deal.campaign, deal.provider, now);
+  if (!open) return;
+  recordDealOpening(state, deal, now);
+  recordDealCounter(state, deal, now);
+  recordDealFinal(state, deal, now);
+  const final = state.messages.find(item => item.id === open.id)?.price;
+  if (final === undefined) return;
   state.offers.push({
-    id, campaign: campaign.id, provider: policy.id, providerName: brief.providerName, price: final, standard: policy.standard,
-    capacity: brief.capacity, threshold: policy.threshold, deadline: campaign.closesAt,
-    appointmentAt: appointmentWindow(campaign.window, campaign.closesAt), round: 2, ...(deal.rules ? { rules: true } : {}),
+    id: open.id, campaign: open.campaign.id, provider: open.policy.id, providerName: open.brief.providerName, price: final, standard: open.policy.standard,
+    capacity: open.brief.capacity, threshold: open.policy.threshold, deadline: open.campaign.closesAt,
+    appointmentAt: appointmentWindow(open.campaign.window, open.campaign.closesAt), round: 2, ...(deal.rules ? { rules: true } : {}),
   });
-  state.messages.push({ id, campaign: campaign.id, provider: policy.id, role: 'provider', type: 'Quote', at: now, price: final });
 }
 
 /** A price from fixed rules, used when the model is unavailable and in tests. */

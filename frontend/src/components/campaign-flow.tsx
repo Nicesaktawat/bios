@@ -38,16 +38,16 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false, 
 }) {
   const offer = currentOffer(campaign, offers);
   const status = dealStatus(campaign, offer, provider);
-  const dealing = status === 'Dealing';
+  const dealing = Boolean(campaign?.dealing);
   const saved = offer ? Math.round((1 - offer.price / offer.standard) * 100) : 0;
-  const trail = dealTrail(campaign, offer);
+  const trail = dealing ? dealTrail(campaign, offer) : [];
   const orbLabel = trail.length ? trail.map(item => `${item.label} ${money(item.price)}`).join(', ') : dealing ? 'Agents negotiating' : undefined;
 
   return <section className="deal-stage" aria-label="Deal" data-state={dealing ? 'dealing' : offer ? 'ready' : 'idle'}>
     <div className={`deal-orb ${dealing ? 'is-dealing' : ''} ${offer ? 'is-ready' : ''}`} aria-label={orbLabel}>
-      {trail.length > 0 ? <ol className="deal-trail">
+      {dealing ? (trail.length > 0 ? <ol className="deal-trail">
         {trail.map(item => <li key={item.id}><span>{item.label}</span> {money(item.price)}</li>)}
-      </ol> : dealing ? <p className="deal-trail">Negotiating</p> : null}
+      </ol> : <p className="deal-trail">Negotiating</p>) : null}
     </div>
     <p className="deal-status" role="status">{status}</p>
     {status === 'No group discount yet' && <p className="muted">No lab can offer this group a lower price yet. More members or a higher budget can help.</p>}

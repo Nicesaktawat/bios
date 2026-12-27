@@ -5,7 +5,7 @@ import { ConvexError, v } from 'convex/values';
 import type { Account } from '../src/lib/model';
 import { findLongivityLab, labAccountKey, longivityLabs } from '../src/lib/labs';
 import { canRunDemoDeal, normalizedEmail } from '../src/lib/demo-accounts';
-import { networkCommand, networkView, pendingDeals as listDeals, recordDeal, regions, requestIdSchema, runNetwork, windows } from '../src/lib/network';
+import { dealProgress, networkCommand, networkView, pendingDeals as listDeals, recordDeal, recordDealCounter, recordDealFinal, recordDealOpening, regions, requestIdSchema, runNetwork, windows } from '../src/lib/network';
 import { readNetwork, writeNetwork } from './networkStore';
 
 const labSessionTtl = 7 * 24 * 60 * 60 * 1000;
@@ -218,6 +218,44 @@ export const submitNetwork = mutation({
 export const listPendingDeals = internalQuery({
   args: {},
   handler: async ctx => listDeals(await readNetwork(ctx), Date.now()),
+});
+
+export const readDealProgress = internalQuery({
+  args: { campaign: v.string(), provider: v.string() },
+  handler: async (ctx, args) => dealProgress(await readNetwork(ctx), args.campaign, args.provider, Date.now()),
+});
+
+export const commitDealOpening = internalMutation({
+  args: { campaign: v.string(), provider: v.string(), initial: v.number() },
+  handler: async (ctx, args) => {
+    const state = await readNetwork(ctx);
+    const before = JSON.parse(JSON.stringify(state)) as typeof state;
+    recordDealOpening(state, args, Date.now());
+    await writeNetwork(ctx, state, before);
+    return null;
+  },
+});
+
+export const commitDealCounter = internalMutation({
+  args: { campaign: v.string(), provider: v.string(), counter: v.number() },
+  handler: async (ctx, args) => {
+    const state = await readNetwork(ctx);
+    const before = JSON.parse(JSON.stringify(state)) as typeof state;
+    recordDealCounter(state, args, Date.now());
+    await writeNetwork(ctx, state, before);
+    return null;
+  },
+});
+
+export const commitDealFinal = internalMutation({
+  args: { campaign: v.string(), provider: v.string(), final: v.number() },
+  handler: async (ctx, args) => {
+    const state = await readNetwork(ctx);
+    const before = JSON.parse(JSON.stringify(state)) as typeof state;
+    recordDealFinal(state, args, Date.now());
+    await writeNetwork(ctx, state, before);
+    return null;
+  },
 });
 
 export const commitDeal = internalMutation({
