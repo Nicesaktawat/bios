@@ -1,12 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import type { Address } from 'viem';
 import { ExternalLink, Scale, Wallet } from 'lucide-react';
 import { passQr } from '@plc/trust';
 import { service, type NetworkCommand } from '@bios/backend/network';
-import { act, agreementOf, balances, collectPayment, deliverReport, disputeReason, openPass, openReport, pay, acceptDelivery, prepare, reclaim, simulatedCourt, startService, usdcText, withdrawAll, type Agreement, type Booking } from '@/lib/escrow';
+import { act, agreementOf, balances, collectPayment, deliverReport, disputeReason, disputeWarning, openPass, openReport, pay, acceptDelivery, prepare, reclaim, simulatedCourt, startService, usdcText, withdrawAll, type Agreement, type Booking } from '@/lib/escrow';
 import { importLabReport, vault } from '@/lib/health';
 import { connect, walletError } from '@/lib/wallet';
 import { Modal, useUI } from './ui';
@@ -40,7 +40,7 @@ export function WalletStep({ step }: { step: string }) {
 }
 
 /** `undefined` while loading, `null` when nothing is in escrow yet. */
-function useAgreement(booking: Booking) {
+export function useAgreement(booking: Booking) {
   const [agreement, setAgreement] = useState<Agreement | null>();
   const [offline, setOffline] = useState(false);
   const refresh = useCallback(async () => {
@@ -63,14 +63,24 @@ const statusText: Record<Agreement['status'], string> = {
   Disputed: 'In dispute', Settled: 'Lab paid', Refunded: 'Refunded', SplitSettlement: 'Split between both sides',
 };
 
-type PanelProps = { booking: Booking; provider: boolean; account: string; run: Run; busy: boolean; pass?: { ok: boolean; problems: string[] } };
+/** The lab's check of one scanned pass. `again` repeats it, for example after the member pays. */
+export type Pass = { ok: boolean; problems: string[]; again: () => void };
+type PanelProps = { booking: Booking; provider: boolean; account: string; run: Run; busy: boolean; pass?: Pass; onStatus?: (status?: Agreement['status']) => void };
 
 /** Payment status and every action that moves money for one booking. */
-export function EscrowPanel({ booking, provider, account, run, busy, pass }: PanelProps) {
+export function EscrowPanel({ booking, provider, account, run, busy, pass, onStatus }: PanelProps) {
   const { agreement, offline, refresh } = useAgreement(booking);
+  const chainStatus = agreement?.status;
+  const latest = useRef({ pass, onStatus });
+  useEffect(() => { latest.current = { pass, onStatus }; });
+  useEffect(() => {
+    latest.current.onStatus?.(chainStatus);
+    if (chainStatus === 'Funded' && latest.current.pass?.ok === false) latest.current.pass.again();
+  }, [chainStatus]);
   const { step, start, working } = useWalletAction();
   const [dialog, setDialog] = useState<'deliver' | 'dispute'>();
   const [report, setReport] = useState<{ missing: string[]; ordered: number; delivered: number }>();
+  const [doubt, setDoubt] = useState('');
   const unresolved = booking.issue && !booking.issue.resolvedAt;
   const disabled = busy || working;
   if (!booking.escrow) return <p className="muted">Made before escrow payments. No money moves through BIOS.</p>;
@@ -83,14 +93,16 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
   const can = (name: Agreement['actions'][number]) => !provider && Boolean(agreement?.actions.includes(name));
   const reviewOver = agreement?.status === 'EvidenceSubmitted' && Number(agreement.reviewEndsAt) * 1000 < Date.now();
   const settled = agreement?.status === 'Settled';
+  const noReport = agreement?.status === 'EvidenceSubmitted' && !booking.result;
   const courtName = simulatedCourt ? 'simulated court' : 'Kleros';
 
   return <div className="escrow-panel">
-    <p role="status" aria-label="Escrow status"><span className="badge">{agreement === undefined ? 'Reading the chain…' : statusText[agreement?.status ?? 'None']}</span>
+    <p role="status" aria-label="Escrow status"><span className="badge">{agreement === undefined ? 'Reading the chain…' : noReport ? 'Waiting for the report' : statusText[agreement?.status ?? 'None']}</span>
       {offline && <small className="muted"> Cannot reach the chain. Retrying.</small>}</p>
     {agreement?.status === 'EvidenceSubmitted' && <small className="muted">Review ends {dateTime(agreement.reviewEndsAt)}. After that the lab can collect the payment.</small>}
+    {noReport && !provider && <small className="muted">The lab recorded the delivery on chain, but its report has not arrived here. If it does not come, report an issue and open a dispute before the review ends.</small>}
     {agreement?.status === 'Funded' && !provider && <small className="muted">The lab must deliver by {dateTime(agreement.deliverBy)}, or you can claim a full refund.</small>}
-    {pass && <p role="status">{pass.ok ? 'Valid pass. The payment is in escrow.' : pass.problems.join('. ')}</p>}
+    {pass && (!pass.ok || agreement?.status === 'Funded') && <p role="status">{pass.ok ? 'Valid pass. The payment is in escrow.' : pass.problems.join('. ')}</p>}
     <WalletStep step={step} />
     <div className="actions">
       {!provider && agreement === null && <button className="button primary" disabled={disabled}
@@ -105,7 +117,19 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
         setReport(checked);
       }, 'Report matches the chain. Saved to Health Vault.')}>Check and save report</button>}
       {!provider && booking.status === 'Delivered' && !unresolved && (can('accept') || settled) && <button className="button primary" disabled={disabled}
-        onClick={() => void go(async () => { await acceptDelivery(booking); return run({ type: 'complete', agreement: booking.id }, 'Delivery confirmed. The lab is paid.'); }, 'Delivery confirmed. The lab is paid.')}>Confirm delivery</button>}
+        onClick={() => void go(async () => {
+          if (!settled && !doubt) {
+            const checked = await openReport(booking, account).catch(() => undefined);
+            if (checked) setReport(checked);
+            if (!checked || checked.missing.length) {
+              setDoubt(checked ? `Missing: ${checked.missing.join(', ')}.` : 'This browser could not check the report.');
+              return false;
+            }
+          }
+          await acceptDelivery(booking);
+          setDoubt('');
+          return run({ type: 'complete', agreement: booking.id }, 'Delivery confirmed. The lab is paid.');
+        }, 'Delivery confirmed. The lab is paid.')}>{doubt && !settled ? 'Pay the lab anyway' : 'Confirm delivery'}</button>}
       {can('dispute') && booking.issue && <button className="button secondary" disabled={disabled} onClick={() => setDialog('dispute')}><Scale size={16} /> Open {courtName} dispute</button>}
 
       {provider && agreement?.status === 'Funded' && pass?.ok && <button className="button primary" disabled={disabled}
@@ -121,6 +145,7 @@ export function EscrowPanel({ booking, provider, account, run, busy, pass }: Pan
     {report && <p role="status">{report.missing.length
       ? `${report.delivered} of ${report.ordered} tests delivered. Missing: ${report.missing.join(', ')}.`
       : `All ${report.ordered} tests delivered.`}</p>}
+    {doubt && can('accept') && !unresolved && <p role="alert">{doubt} Paying releases the full price to the lab, and you cannot open a dispute afterwards. To object, report an issue instead.</p>}
     {dialog === 'deliver' && <DeliverDialog booking={booking} account={account} run={run} onClose={() => { setDialog(undefined); void refresh(); }} />}
     {dialog === 'dispute' && <DisputeDialog booking={booking} account={account} deadline={agreement!.reviewEndsAt} courtName={courtName} onClose={() => { setDialog(undefined); void refresh(); }} />}
   </div>;
@@ -147,7 +172,7 @@ function DeliverDialog({ booking, account, run, onClose }: Pick<PanelProps, 'boo
 
 function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<PanelProps, 'booking' | 'account'> & { deadline: bigint; courtName: string; onClose: () => void }) {
   const { step, start, working } = useWalletAction();
-  const [ready, setReady] = useState<{ request: Parameters<typeof act>[1]; text: string; summary: string }>();
+  const [ready, setReady] = useState<{ request: Parameters<typeof act>[1]; text: string; summary: string; warning?: string }>();
   const [failure, setFailure] = useState('');
   useEffect(() => {
     let active = true;
@@ -156,7 +181,7 @@ function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<
       const request = { action: 'dispute', reason: disputeReason[booking.issue!.reason] ?? 'incomplete',
         ...(report ? { tests: { ordered: report.ordered, delivered: report.delivered } } : {}) } as const;
       const { publicEvidence, transaction } = await prepare(booking, request);
-      if (active) setReady({ request, text: publicEvidence!.description, summary: transaction.summary });
+      if (active) setReady({ request, text: publicEvidence!.description, summary: transaction.summary, warning: disputeWarning(request.reason, report) });
     })().catch(error => { if (active) setFailure(walletError(error)); });
     return () => { active = false; };
     // Prepared once, for exactly what the member reviews here.
@@ -164,6 +189,7 @@ function DisputeDialog({ booking, account, deadline, courtName, onClose }: Pick<
   }, []);
   return <Modal title={`Open ${courtName} dispute`} description={`Jurors decide who gets the escrowed payment. Open it before ${dateTime(deadline)}.`} onClose={() => { if (!working) onClose(); }}>
     {failure ? <p role="alert">{failure}</p> : ready ? <>
+      {ready.warning && <p role="alert"><b>{ready.warning}</b></p>}
       <p>{ready.summary}.</p>
       <p><b>Everyone will be able to read this, forever:</b></p>
       <pre className="public-evidence">{ready.text}</pre>

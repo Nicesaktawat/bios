@@ -33,8 +33,8 @@ function dealTrail(campaign: Campaign | undefined, offer: Offer | undefined) {
   }));
 }
 
-export function CampaignFlow({ campaign, offers = [], review, provider = false, onCancel, cancelDisabled = false }: {
-  campaign?: Campaign; offers?: Offer[]; review?: ReactNode; provider?: boolean; onCancel?: () => void; cancelDisabled?: boolean;
+export function CampaignFlow({ campaign, offers = [], review, provider = false, onCancel, cancelDisabled = false, noLab = false }: {
+  campaign?: Campaign; offers?: Offer[]; review?: ReactNode; provider?: boolean; onCancel?: () => void; cancelDisabled?: boolean; noLab?: boolean;
 }) {
   const offer = currentOffer(campaign, offers);
   const status = dealStatus(campaign, offer, provider);
@@ -50,7 +50,7 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false, 
       </ol> : <p className="deal-trail">Negotiating</p>) : null}
     </div>
     <p className="deal-status" role="status">{status}</p>
-    {status === 'No group discount yet' && <p className="muted">No lab can offer this group a lower price yet. More members or a higher budget can help.</p>}
+    {status === 'No group discount yet' && <p className="muted">{noLab ? 'No lab serves this place and time yet. Cancel and choose another one.' : 'No lab can offer this group a lower price yet. More members or a higher budget can help.'}</p>}
     {offer && <p className="deal-price">{money(offer.price)}</p>}
     {offer && saved > 0 && <p className="muted">List price <s>{money(offer.standard)}</s> · {saved}% less</p>}
     {offer && <small className="muted">Testnet demo price</small>}
@@ -63,7 +63,7 @@ export function CampaignFlow({ campaign, offers = [], review, provider = false, 
 const steps = ['Get a group price', 'Lab publishes the price', 'You reserve the money', 'Group fills and the lab signs', 'Pay and show your QR code'];
 
 /** Where this member is, and who has to act next. */
-export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: Offer[] }) {
+export function MemberSteps({ campaign, offers, autopilot = false }: { campaign: Campaign; offers: Offer[]; autopilot?: boolean }) {
   const { mine } = campaign;
   if (!mine) return null;
   const offer = currentOffer(campaign, offers);
@@ -75,6 +75,7 @@ export function MemberSteps({ campaign, offers }: { campaign: Campaign; offers: 
       : campaign.interested >= 2 ? 'Waiting for a lab that can offer a group price. Nothing to do yet.' : 'Waiting for more members. Nothing to do yet.']
     : !offer.chain ? [1, `Waiting for ${offer.providerName} to publish the price. Nothing to do yet.`]
     : offer.price > mine.budget ? [2, 'This price is above your budget. Cancel and join again to change it.']
+    : autopilot ? [2, 'Your agent does this step. See its status above, or pause it to reserve yourself.']
     : [2, 'Your turn: press Review to reserve your place.'];
   return <section className="member-steps" aria-label="Your next step">
     <p><b>{next}</b></p>

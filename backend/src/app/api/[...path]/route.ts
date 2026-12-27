@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
       const selected = agentMessage.safeParse(body);
       if (!selected.success) return error('Enter a message or review the vault summary.', 400);
       if (!throttle(authenticated.account.id)) return error('Try again in a moment.', 429);
-      try { return json({ answer: await cloudAgent(selected.data) }); }
+      try { return json(await cloudAgent(selected.data)); }
       catch (failure) { return error(failure instanceof Error ? failure.message : 'OpenAI is unavailable.', 503); }
     }
     if (path === 'network-agent') {

@@ -13,6 +13,7 @@ import { seedVault } from '@/lib/seed-vault';
 import { Overview } from './overview';
 import { Health, PersonalAgent } from './health';
 import { Bookings, Campaigns, Catalog, ProviderHome, type RunNetwork } from './network';
+import { AgentRunner } from './agent-ui';
 import { demoProfiles, type DemoProfile } from '@bios/backend/seed';
 import { requestError } from '@/lib/errors';
 import { Modal, Toast, useUI } from './ui';
@@ -292,7 +293,7 @@ function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo 
     switch (route) {
       case 'overview': content = <Overview key={data?.account.id ?? 'loading'} data={data} demo={demo} busy={busy} run={run} />; break;
       case 'health': content = <Health key={account!.id} account={account!.id} data={data} />; break;
-      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} getToken={getToken} />; break;
+      case 'agent': content = <PersonalAgent key={account!.id} account={account!.id} data={data!} run={run} getToken={getToken} />; break;
       case 'campaigns': case 'collective': case 'marketplace': case 'wallet': case 'provider/negotiations':
         content = network && <Campaigns key={account?.id} {...network} />; break;
       case 'agreements': case 'provider/agreements': case 'provider/fulfillment': case 'disputes': case 'provider/disputes':
@@ -347,6 +348,7 @@ function Workspace({ route, data, run, busy, change, getToken, signOutLab, demo 
       <p className="muted">Campaigns share approved service requests. External agent summaries require your approval.</p>
       {!provider && <Link className="button secondary" href="/health" onClick={() => setModal(null)}><CircleHelp size={16} /> Manage local data</Link>}
     </Modal>}
+    {network && <AgentRunner key={network.account} data={network.data} run={run} provider={provider} account={network.account} />}
     <Toast />
   </div>;
 }

@@ -259,7 +259,8 @@ export const commitDealFinal = internalMutation({
 });
 
 export const commitDeal = internalMutation({
-  args: { campaign: v.string(), provider: v.string(), initial: v.number(), counter: v.number(), final: v.number(), rules: v.optional(v.boolean()) },
+  args: { campaign: v.string(), provider: v.string(), initial: v.number(), counter: v.number(), final: v.number(), rules: v.optional(v.boolean()),
+    talk: v.optional(v.array(v.object({ role: v.union(v.literal('provider'), v.literal('collective')), price: v.number(), text: v.string() }))) },
   handler: async (ctx, args) => {
     const state = await readNetwork(ctx);
     const before = JSON.parse(JSON.stringify(state)) as typeof state;

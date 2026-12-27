@@ -36,6 +36,28 @@ export const disputeReason: Record<typeof issueKinds[number], DisputeReason> = {
   'Service incomplete': 'incomplete', 'Wrong service': 'wrong_service', 'Late delivery': 'late', 'Not delivered': 'not_delivered',
 };
 
+/** Where the money of one booking is, in a sentence for the chat. `None` means it is signed but not paid. */
+export function bookingProgress(status: Agreement['status'], price: string, lab: string, when: string, hasReport = true) {
+  if (status === 'EvidenceSubmitted' && !hasReport) return `${lab} recorded the delivery, but its report has not arrived here yet. ${price} is still in escrow.`;
+  const text: Record<Agreement['status'], string> = {
+    None: `${lab} signed your booking. Payment into escrow is next.`,
+    Funded: `${price} is in escrow. Show your pass at ${lab}, ${when}.`,
+    InProgress: `${lab} has started the service. ${price} stays in escrow until it delivers.`,
+    EvidenceSubmitted: `${lab} sent its report. ${price} is still in escrow.`,
+    Disputed: `Your dispute is open. ${price} stays locked until the jurors decide.`,
+    Settled: `Finished. ${lab} received the payment.`,
+    Refunded: `Refunded. ${price} is back in your BIOS balance.`,
+    SplitSettlement: `Closed. The ${price} was split between you and ${lab}.`,
+  };
+  return text[status];
+}
+
+/** Jurors can see these counts too. A member may still open the case, but should know the risk first. */
+export function disputeWarning(reason: DisputeReason, tests?: { ordered: number; delivered: number }) {
+  if (!tests || tests.delivered < tests.ordered || (reason !== 'incomplete' && reason !== 'not_delivered')) return;
+  return `You received all ${tests.ordered} of ${tests.ordered} tests, so the lab may win this case. You do not get the court fee back, whoever wins.`;
+}
+
 function escrowOf(booking: Booking): Escrow {
   if (!booking.escrow) throw new Error('This booking was made before escrow payments.');
   return booking.escrow;
@@ -51,8 +73,9 @@ async function memberKeys(account: string) {
 
 // ------------------------------------------------------------------ group offer
 
-export async function publishOffer(offer: Offer) {
-  const signer = await connect();
+/** `from` names the agent's wallet. Without it the browser wallet signs. */
+export async function publishOffer(offer: Offer, from?: string) {
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const key = `bios-offer/${chainId}/${offer.id}`;
   const saved = localStorage.getItem(key);
@@ -85,9 +108,9 @@ async function checkedOffer(offer: Offer) {
 }
 
 /** Deposits only what is missing, then reserves the group price in the member's own balance. */
-export async function reserve(offer: Offer, account: string, step: (text: string) => void) {
+export async function reserve(offer: Offer, account: string, step: (text: string) => void, from?: string) {
   const found = await checkedOffer(offer);
-  const signer = await connect();
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const publicKey = await publicKeyOf(await memberKeys(account));
   const earlier = await reads.activeCommitment(found.id, wallet);
@@ -117,6 +140,8 @@ export async function reserve(offer: Offer, account: string, step: (text: string
   const [event] = parseEventLogs({ abi: longevityTreasuryAbi, logs: receipt.logs, eventName: 'Committed' });
   return { wallet, commitment: `${event!.args.commitmentId}`, publicKey };
 }
+
+export const holdsPlace = async (offer: Offer, wallet: Address) => Boolean(offer.chain && await reads.activeCommitment(BigInt(offer.chain.id), wallet));
 
 export async function unreserve(payment: { wallet: string; commitment: string }) {
   const id = BigInt(payment.commitment);
@@ -180,9 +205,17 @@ export async function openPass(booking: Booking, account: string): Promise<{ url
   return { url, ticket };
 }
 
+/** The agent pays without asking, so the tests and dates in the ticket must be the ones the member approved. */
+export function asApproved({ terms, details }: Pick<Ticket, 'terms' | 'details'>, appointmentAt: number) {
+  const { bookBy, cancelBy, deliverBy } = deadlines({ deadline: appointmentAt, appointmentAt });
+  return details.service === service.title && details.items.join() === service.items.join() && terms.reviewWindow === REVIEW_WINDOW
+    && terms.quoteExpiry === BigInt(bookBy) && terms.cancelBy === BigInt(cancelBy) && terms.deliverBy === BigInt(deliverBy);
+}
+
 export async function pay(booking: Booking, account: string) {
   if (await agreementOf(booking)) return;
   const { ticket } = await openPass(booking, account);
+  if (!asApproved(ticket, booking.appointmentAt)) throw new Error('The lab signed other tests or dates than you approved. Nothing was paid.');
   const intent = await trust.prepareOpen(ticket);
   await send(await connect(ticket.terms.member), intent);
 }
@@ -276,8 +309,8 @@ export async function withdrawAll() {
 }
 
 /** Frees reservations whose group failed or whose booking deadline passed. */
-export async function reclaim() {
-  const signer = await connect();
+export async function reclaim(from?: string) {
+  const signer = await connect(from);
   const wallet = signer.account.address;
   const { timestamp } = await client.getBlock();
   let freed = 0;
