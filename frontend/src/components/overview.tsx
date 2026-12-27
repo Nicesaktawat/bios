@@ -12,7 +12,7 @@ import { approveSlot } from '@/lib/agent-wallet';
 import { markerUnits, vault, type Log, type Marker, type Reading } from '@/lib/health';
 import { parseSleepHours, parseSteps, seedVault } from '@/lib/seed-vault';
 import { biomeAge } from '@/lib/biome-age';
-import { budgetOf, formatDate, Modal, money, toPrice } from './ui';
+import { isAvailable, budgetOf, formatDate, Modal, money, toPrice } from './ui';
 import { activeMemberCampaign, type RunNetwork } from './network';
 
 const markerList = ['Glucose', 'HbA1c', 'LDL', 'HDL'] as const satisfies readonly Marker[];
@@ -182,13 +182,13 @@ function ClinicDealCard({ clinic, index, campaign, campaigns, busy, dealing, onD
   const window = selected && campaign ? campaign.window : clinic.windows[0] ?? defaultPolicy.windows[0];
   // The same group as on the Campaigns page, so each member counts once.
   const group = campaigns.find(item => item.closesAt > Date.now() && item.region === clinic.region && item.window === window);
-  const members = clinic.available && group ? group.interested + group.committed + group.confirmed : 0;
+  const members = isAvailable(clinic) && group ? group.interested + group.committed + group.confirmed : 0;
   const hot = members >= clinic.threshold;
   const headingId = `suggested-clinic-${clinic.id}`;
 
   return <article className={`suggested-service ${hot ? 'is-hot' : ''}`} aria-labelledby={headingId}>
     <div className="suggested-service-copy">
-      <p className="suggested-service-kicker">{!clinic.available ? 'Not available yet' : hot ? 'Hot deal' : 'Suggested clinic'}</p>
+      <p className="suggested-service-kicker">{!isAvailable(clinic) ? 'Not available yet' : hot ? 'Hot deal' : 'Suggested clinic'}</p>
       <h2 id={headingId}>{title}</h2>
       <p className="suggested-service-panel">{service.title}</p>
       <p className="suggested-service-place">{clinic.region} · {window}</p>
@@ -196,7 +196,7 @@ function ClinicDealCard({ clinic, index, campaign, campaigns, busy, dealing, onD
     <div className="suggested-service-deal">
       <p className="suggested-service-price"><strong>{money(price)}</strong><span>{offer ? 'Group quote' : 'List price'} · testnet demo</span></p>
       {selected ? <Link className="button suggested-service-cta" href="/campaigns">{offer ? 'View deal' : campaign?.dealing ? 'Agent dealing' : 'View group'} <ArrowRight size={16} /></Link>
-        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing || !clinic.available} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
+        : <button type="button" className="button suggested-service-cta" disabled={busy || dealing || !isAvailable(clinic)} onClick={onDeal} aria-label={`Deal with ${title}`}>Deal <ArrowRight size={16} /></button>}
     </div>
     {selected && !offer && campaign?.dealing && <div className="clinic-deal-orb" role="status" aria-label="Your agent is negotiating with the clinic agent"><i /></div>}
     {selected && offer && <p className="agent-deal-status" role="status">Your agent returned a group price.</p>}

@@ -13,8 +13,10 @@ export const MAX_PRICE = 10;
 export const money = (price: number) => `${(price / PRICE_UNITS).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 5 })} USDC`;
 export const toPrice = (usdc: FormDataEntryValue | string | number | null) => Math.round(Number(usdc) * PRICE_UNITS);
 /** The budget saved in the member's profile, or the demo list price. Older profiles hold a baht amount, which is ignored. */
+/** A hosted backend that is one version behind does not send `available`. Then the clinic counts as available, as before. */
+export const isAvailable = (clinic: { available?: boolean }) => clinic.available !== false;
 /** The highest list price of the connected labs, in USDC. A smaller default could not buy anything. */
-export const listPrice = (clinics: NetworkView['clinics']) => (Math.max(0, ...clinics.filter(clinic => clinic.available).map(clinic => clinic.standard)) || 1.5 * PRICE_UNITS) / PRICE_UNITS;
+export const listPrice = (clinics: NetworkView['clinics']) => (Math.max(0, ...clinics.filter(isAvailable).map(clinic => clinic.standard)) || 1.5 * PRICE_UNITS) / PRICE_UNITS;
 export const budgetOf = (saved?: string, otherwise = 1.5) => Number(saved) > 0 && Number(saved) <= MAX_PRICE ? Number(saved) : otherwise;
 export const formatDate = (value: string | number) => new Intl.DateTimeFormat('en-US', {
   day: 'numeric', month: 'short', timeZone: 'UTC',
@@ -56,4 +58,4 @@ export function SectionTitle({ title, detail, children }: { title: string; detai
 
 /** False when no connected lab works at this place and time, so waiting for more members cannot help. */
 export const hasLab = (data: Pick<NetworkView, 'clinics'>, at: { region: string; window: string }) =>
-  data.clinics.some(clinic => clinic.available && clinic.region === at.region && (clinic.windows as readonly string[]).includes(at.window));
+  data.clinics.some(clinic => isAvailable(clinic) && clinic.region === at.region && (clinic.windows as readonly string[]).includes(at.window));
